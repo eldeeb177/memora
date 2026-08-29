@@ -1,0 +1,2570 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+core/
+  config/
+    game_config.dart
+  services/
+    audio_service.dart
+    google_ad.dart
+    persistence_service.dart
+features/
+  game/
+    domain/
+      game_entities.dart
+      lottie_overlay.dart
+      star_calculator.dart
+    presentation/
+      can_widget.dart
+      game_notifier.dart
+      game_screen.dart
+      win_dialog.dart
+  home/
+    presentation/
+      home_screen.dart
+      level_selection_screen.dart
+      splash_screen.dart
+  settings/
+    presentation/
+      setting_dialog.dart
+  shop/
+    domain/
+      item_theme_model.dart
+    presentation/
+      selected_theme_notifier.dart
+main.dart
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="core/config/game_config.dart">
+import 'package:flutter/material.dart';
+
+class GameConfig {
+  const GameConfig._();
+
+  // --- مسارات الأيقونات الأساسية ---
+  static String getIconAsset(String name) => 'assets/icons/$name';
+  
+static String get confetti => 'assets/icons/confetti.lottie';
+  // --- ثيم العلب الزجاجية (Cans Theme) ---
+  static const String cansBg = 'assets/cans/bg.png';
+  static String getCanAsset(int index) => 'assets/cans/$index.png';
+
+  // --- ثيم الأحجار الكريمة (Gems Theme) ---
+  static const String gemsBg = 'assets/gems/bg.png';
+  static String getGemAsset(int index) => 'assets/gems/$index.png';
+
+  static const String logo = 'assets/icons/logo.png';
+  // --- شاشة البداية ---
+  static const String startBackground = 'assets/start/start_bg.png';
+  // الصوت
+  static const String bgMusic = 'audio/music.ogg';
+
+  static const List<String> tapSounds = [
+    'audio/tap1.wav',
+    'audio/tap2.wav',
+    'audio/tap3.wav',
+    'audio/tap4.wav',
+  ];
+
+  static const List<String> swapSounds = [
+    'audio/swap1.wav',
+    'audio/swap2.wav',
+    'audio/swap3.wav',
+    'audio/swap4.wav',
+  ];
+
+  static const List<String> winSounds = [
+    'audio/win1.wav',
+    'audio/win2.wav',
+    'audio/win3.wav',
+  ];
+
+  // --- الأحجام الديناميكية والتكيفية (Responsive Layout) ---
+
+  /// حساب عرض قطعة اللعب بناءً على عرض الشاشة وعدد العناصر في الصف
+  static double getResponsiveCanWidth(BuildContext context, int itemsInRow) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final double calculatedWidth = (screenWidth / itemsInRow) * 0.80;
+    return calculatedWidth.clamp(50.0, 65.0);
+  }
+
+  /// حساب الارتفاع المتناسب مع العرض
+  static double getResponsiveCanHeight(double width) => width * 1.85;
+
+  // تأثير التحديد عند اختيار عنصر (Highlight)
+  static const Color highlightColor = Color(0xFFFFD700);
+  static const double highlightBlurRadius = 20.0;
+  static const double highlightSpreadRadius = 1.0;
+
+  // إعدادات النصوص
+  static const double scoreFontSize = 32.0;
+}
+</file>
+
+<file path="core/services/audio_service.dart">
+import 'dart:math';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:test_app/core/config/game_config.dart';
+import 'package:test_app/core/services/persistence_service.dart';
+
+/// نظام صوت مبسّط ومخصص لهدف واحد فقط:
+/// تشغيل موسيقى خلفية (BGM) + مؤثرات صوتية (SFX) عشوائية.
+///
+/// لا يوجد هنا أي مراقبة لموقع التشغيل (position)، ولا أي
+/// Timer.periodic، ولا أي Stream بيتسمع باستمرار — وده اللي كان
+/// السبب الحقيقي وراء الـ Lag المستمر في المكتبة القديمة
+/// (audioplayers كانت بتعمل polling داخلي مستمر عبر Platform
+/// Channel لكل AudioPlayer instance حتى بدون استخدام صريح من الكود).
+///
+/// كل مؤثرات الصوت (SFX) الآن تُحمَّل مسبقاً (Preload) مرة واحدة فقط عند
+/// بدء التطبيق عبر مجموعة مشغلات مخصصة، واحد لكل ملف صوت. التشغيل بعد
+/// كده مجرد seek(0) + play() فوري بدون أي setAsset() متكرر كان بيسبب
+/// تأخير محسوس (خصوصاً بالنقرات المتتالية السريعة).
+class AudioService with WidgetsBindingObserver {
+  final Ref _ref;
+  final Random _random = Random();
+
+  // مشغل واحد للموسيقى الخلفية (يتكرر في حلقة).
+  late final AudioPlayer _bgmPlayer;
+
+  // مشغل مُحمَّل مسبقاً لكل ملف SFX — لا حاجة لإعادة setAsset() عند
+  // التشغيل. المفتاح هو مسار الملف كما هو مُعرَّف بـ GameConfig.
+  final Map<String, AudioPlayer> _sfxPlayers = {};
+
+  int? _lastTapIndex;
+  int? _lastSwapIndex;
+  int? _lastWinIndex;
+
+  bool _isInitialized = false;
+
+  AudioService(this._ref) {
+    WidgetsBinding.instance.addObserver(this);
+    _initAudio();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_isInitialized) return;
+
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _bgmPlayer.pause();
+    } else if (state == AppLifecycleState.resumed) {
+      final isMusicEnabled =
+          _ref.read(persistenceServiceProvider).isMusicEnabled;
+      if (isMusicEnabled) {
+        _bgmPlayer.play();
+      }
+    }
+  }
+
+  Future<void> _initAudio() async {
+    try {
+      // --- إعداد مشغل الموسيقى الخلفية ---
+      _bgmPlayer = AudioPlayer();
+
+      await _bgmPlayer.setLoopMode(LoopMode.one);
+      await _bgmPlayer.setVolume(0.5);
+      await _bgmPlayer.setAsset('assets/${GameConfig.bgMusic}');
+
+      // --- Preload لكل ملفات المؤثرات الصوتية دفعة واحدة ---
+      // كل الأصوات القصيرة (tap/swap/win) بيتحمّلوا مرة واحدة بالتوازي هنا.
+      // بعد كده أي نداء playTap/playSwap/playWin بيستخدم مشغل جاهز فعلياً
+      // بدون أي تحميل جديد.
+      final allSfxPaths = [
+        ...GameConfig.tapSounds,
+        ...GameConfig.swapSounds,
+        ...GameConfig.winSounds,
+      ];
+
+      await Future.wait(allSfxPaths.map((path) async {
+        final player = AudioPlayer();
+        try {
+          await player.setVolume(1.0);
+          await player.setAsset('assets/$path');
+          _sfxPlayers[path] = player;
+        } catch (e) {
+          debugPrint('Error preloading SFX ($path): $e');
+        }
+      }));
+
+      _isInitialized = true;
+    } catch (e) {
+      debugPrint('Error initializing AudioService: $e');
+    }
+  }
+
+  // --- إدارة الموسيقى الخلفية (BGM) ---
+
+  Future<void> startMusic() async {
+    if (!_isInitialized) return;
+
+    final isMusicEnabled =
+        _ref.read(persistenceServiceProvider).isMusicEnabled;
+    if (!isMusicEnabled) return;
+
+    try {
+      if (!_bgmPlayer.playing) {
+        await _bgmPlayer.play();
+      }
+    } catch (e) {
+      debugPrint('Error starting BGM: $e');
+    }
+  }
+
+  Future<void> stopMusic() async {
+    if (!_isInitialized) return;
+    try {
+      await _bgmPlayer.stop();
+    } catch (e) {
+      debugPrint('Error stopping BGM: $e');
+    }
+  }
+
+  Future<void> toggleMusic(bool enabled) async {
+    await _ref.read(persistenceServiceProvider).setMusicEnabled(enabled);
+    if (!_isInitialized) return;
+
+    if (enabled) {
+      await startMusic();
+    } else {
+      await _bgmPlayer.pause();
+    }
+  }
+
+  Future<void> toggleSound(bool enabled) async {
+    await _ref.read(persistenceServiceProvider).setSoundEnabled(enabled);
+  }
+
+  // --- تشغيل المؤثرات الصوتية (SFX) عشوائياً ---
+
+  void _playRandomSFX(
+    List<String> soundList,
+    int? lastIndex,
+    Function(int) setLastIndex,
+  ) {
+    if (!_isInitialized || soundList.isEmpty) return;
+
+    final isSoundEnabled =
+        _ref.read(persistenceServiceProvider).isSoundEnabled;
+    if (!isSoundEnabled) return;
+
+    int nextIndex;
+    do {
+      nextIndex = _random.nextInt(soundList.length);
+    } while (nextIndex == lastIndex && soundList.length > 1);
+
+    setLastIndex(nextIndex);
+    final soundPath = soundList[nextIndex];
+
+    final player = _sfxPlayers[soundPath];
+    if (player == null) {
+      // لم يُحمَّل الملف مسبقاً لسبب ما (فشل preload) — نتجاهل التشغيل
+      // بصمت بدل تحميله الآن بشكل متزامن، تفادياً لأي تأخير بالواجهة.
+      debugPrint('SFX not preloaded, skipping: $soundPath');
+      return;
+    }
+
+    // fire-and-forget: الملف محمَّل مسبقاً بالفعل، فقط نعيد المؤشر للبداية
+    // ونشغّل — لا يوجد أي انتظار على تحميل شبكة/ديسك هنا.
+    player.seek(Duration.zero);
+    player.play().catchError((e) {
+      debugPrint('Error playing SFX ($soundPath): $e');
+    });
+  }
+
+  /// تشغيل صوت Tap عشوائي
+  void playTap() => _playRandomSFX(
+        GameConfig.tapSounds,
+        _lastTapIndex,
+        (idx) => _lastTapIndex = idx,
+      );
+
+  /// تشغيل صوت Swap عشوائي
+  void playSwap() => _playRandomSFX(
+        GameConfig.swapSounds,
+        _lastSwapIndex,
+        (idx) => _lastSwapIndex = idx,
+      );
+
+  /// تشغيل صوت Win عشوائي
+  void playWin() => _playRandomSFX(
+        GameConfig.winSounds,
+        _lastWinIndex,
+        (idx) => _lastWinIndex = idx,
+      );
+
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (_isInitialized) {
+      _bgmPlayer.dispose();
+      for (final player in _sfxPlayers.values) {
+        player.dispose();
+      }
+    }
+  }
+}
+
+final audioServiceProvider = Provider<AudioService>((ref) {
+  final service = AudioService(ref);
+  ref.onDispose(() => service.dispose());
+  return service;
+});
+</file>
+
+<file path="core/services/google_ad.dart">
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
+
+class AdService {
+  RewardedAd? _rewardedAd;
+  bool _isLoading = false;
+  bool _isShowing = false;
+
+  // عدّاد محاولات إعادة التحميل: نستخدمه لعمل backoff تصاعدي بدل الانتظار
+  // 5 ثوانٍ ثابتة دائماً (ده كان بيتسبب أحياناً في إعلان مش جاهز لفترة
+  // طويلة لو الشبكة ضعيفة).
+  int _retryAttempt = 0;
+  static const int _maxRetryDelaySeconds = 60;
+
+  static bool _sdkInitialized = false;
+
+  final String _rewardedAdUnitId = kDebugMode
+      ? 'ca-app-pub-3940256099942544/5224354917'
+      : 'YOUR_REAL_ADMOB_REWARDED_UNIT_ID';
+
+  AdService() {
+    loadRewardedAd();
+  }
+
+  bool get isAdReady => _rewardedAd != null;
+
+  /// تهيئة الـ SDK لمرة واحدة في main()
+  static Future<void> initializeSdk() async {
+    if (_sdkInitialized) return;
+    try {
+      await MobileAds.instance.initialize();
+      _sdkInitialized = true;
+      debugPrint('MobileAds SDK initialized successfully.');
+    } catch (e) {
+      debugPrint('MobileAds SDK failed to initialize: $e');
+    }
+  }
+
+  /// تحميل الإعلان في الخلفية مسبقاً، بحيث يكون جاهزاً في أي وقت يحتاجه
+  /// اللاعب (تلميح، إلخ) بدون أي انتظار ظاهر بواجهة المستخدم.
+  void loadRewardedAd() {
+    if (kIsWeb || _rewardedAd != null || _isLoading) return;
+
+    _isLoading = true;
+
+    RewardedAd.load(
+      adUnitId: _rewardedAdUnitId,
+      request: const AdRequest(),
+      rewardedAdLoadCallback: RewardedAdLoadCallback(
+        onAdLoaded: (ad) {
+          _rewardedAd = ad;
+          _isLoading = false;
+          _retryAttempt = 0; // نجاح: نصفّر عدّاد المحاولات
+          debugPrint('Rewarded ad loaded and ready in background!');
+        },
+        onAdFailedToLoad: (error) {
+          _rewardedAd = null;
+          _isLoading = false;
+          debugPrint('Failed to load rewarded ad: $error');
+
+          // إعادة محاولة التحميل صامتاً بالخلفية مع backoff تصاعدي
+          // (5s, 10s, 20s, ... حتى سقف 60s) بدل تأخير ثابت دايماً، عشان
+          // نتفادى الضغط على الشبكة لو فيه مشكلة مستمرة.
+          _retryAttempt++;
+          final delaySeconds = (5 * (1 << (_retryAttempt - 1)))
+              .clamp(5, _maxRetryDelaySeconds);
+          Future.delayed(Duration(seconds: delaySeconds), loadRewardedAd);
+        },
+      ),
+    );
+  }
+
+  /// عرض الإعلان مباشرة عند الضغط.
+  ///
+  /// [onRewardEarned] يُستدعى فقط عند إتمام مشاهدة الإعلان فعلياً ونيل
+  /// المكافأة. [onAdNotReady] اختياري ويُستدعى فوراً لو الإعلان غير جاهز
+  /// بعد (بدل ما "لا يحدث شيء" بصمت كما كان سابقاً) — يسمح للواجهة بعرض
+  /// رسالة للمستخدم، مع ضمان أن محاولة تحميل جديدة تبدأ بالخلفية فوراً.
+  void showRewardedAd({
+    required VoidCallback onRewardEarned,
+    VoidCallback? onAdNotReady,
+  }) {
+    if (_isShowing) return; // منع الضغط المكرر
+
+    if (_rewardedAd != null) {
+      _isShowing = true;
+      final adToShow = _rewardedAd!;
+      _rewardedAd = null; // نفرّغ المرجع فوراً؛ الإعلان القادم له نسخة جديدة
+
+      adToShow.fullScreenContentCallback = FullScreenContentCallback(
+        onAdDismissedFullScreenContent: (ad) {
+          ad.dispose();
+          _isShowing = false;
+          loadRewardedAd(); // تجهيز إعلان جديد فوراً في الخلفية للمرة القادمة
+        },
+        onAdFailedToShowFullScreenContent: (ad, error) {
+          ad.dispose();
+          _isShowing = false;
+          loadRewardedAd();
+        },
+      );
+
+      adToShow.show(
+        onUserEarnedReward: (AdWithoutView ad, RewardItem reward) {
+          onRewardEarned();
+        },
+      );
+    } else {
+      // الإعلان غير جاهز: نُعلم الواجهة بدل الصمت، ونضمن أن هناك محاولة
+      // تحميل جارية بالخلفية (loadRewardedAd خارج فوراً لو مفيش تحميل شغال).
+      onAdNotReady?.call();
+      loadRewardedAd();
+    }
+  }
+}
+
+final adServiceProvider = Provider<AdService>((ref) => AdService());
+</file>
+
+<file path="core/services/persistence_service.dart">
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/legacy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:test_app/features/game/domain/game_entities.dart';
+
+/// المصدر الوحيد للحقيقة (Single Source of Truth) لكل الإعدادات المحفوظة.
+///
+/// أي قيمة محفوظة بالتطبيق (صوت، موسيقى، اهتزاز، ثيم، تقدّم اللعبة) تُقرأ
+/// وتُكتب من هون فقط. لا يوجد أي كلاس آخر يحتفظ بنسخته الخاصة من هذه القيم.
+///
+/// ChangeNotifier بسيط عشان أي واجهة تستمع لتغييرات القيم القابلة للتبديل
+/// (صوت، موسيقى، اهتزاز، تلميحات...) تتحدث تلقائياً بدون setState() يدوي.
+///
+/// مهم: أي setter بيغيّر قيمة ممكن تُعرض بواجهة (زي أيقونة مفعّلة/معطّلة)
+/// لازم يستدعي notifyListeners() وإلا الواجهة ما بتتحدث إلا لو انبنت من
+/// جديد (مثال: فتح/إغلاق نافذة الإعدادات).
+class PersistenceService extends ChangeNotifier {
+  final SharedPreferences _prefs;
+
+  PersistenceService(this._prefs);
+
+  static const String _keyHighestLevel = 'highestUnlockedLevel';
+  static const String _keySoundEnabled = 'isSoundEnabled';
+  static const String _keyMusicEnabled = 'isMusicEnabled';
+  static const String _keyVibrationEnabled = 'isVibrationEnabled';
+  static const String _keyThemeId = 'selectedThemeId';
+  static const String _keyEasySlotsIndex = 'easySlotsIndex';
+  static const String _keyHintsCount = 'hintsCount';
+
+  // --- تقدّم اللعبة (المستوى الأعلى الذي وصل له اللاعب) ---
+  //
+  // يُستخدم هذا الرقم لتحديد من أي مستوى يبدأ اللاعب عند اختيار الصعوبة
+  // "متوسط" أو "صعب" من شاشة البداية (استكمال التقدّم بدل البدء من 1 كل
+  // مرة). وضع "سهل" مستقل تماماً (Free Play بدون مستويات).
+  int get highestUnlockedLevel => _prefs.getInt(_keyHighestLevel) ?? 1;
+  int getUnlockedLevel() => highestUnlockedLevel;
+  Future<void> setHighestUnlockedLevel(int level) =>
+      _prefs.setInt(_keyHighestLevel, level);
+
+  // --- الصوت ---
+  bool get isSoundEnabled => _prefs.getBool(_keySoundEnabled) ?? true;
+  Future<void> setSoundEnabled(bool enabled) async {
+    await _prefs.setBool(_keySoundEnabled, enabled);
+    notifyListeners();
+  }
+
+  // --- الموسيقى ---
+  bool get isMusicEnabled => _prefs.getBool(_keyMusicEnabled) ?? true;
+  Future<void> setMusicEnabled(bool enabled) async {
+    await _prefs.setBool(_keyMusicEnabled, enabled);
+    notifyListeners();
+  }
+
+  // --- الاهتزاز ---
+  bool get isVibrationEnabled => _prefs.getBool(_keyVibrationEnabled) ?? true;
+  Future<void> setVibrationEnabled(bool enabled) async {
+    await _prefs.setBool(_keyVibrationEnabled, enabled);
+    notifyListeners();
+  }
+
+  // --- الثيم المختار ---
+  String get selectedThemeId => _prefs.getString(_keyThemeId) ?? 'cans';
+  Future<void> setSelectedThemeId(String themeId) =>
+      _prefs.setString(_keyThemeId, themeId);
+
+  // --- عدد القطع المحفوظ لوضع "سهل" بشاشة البداية ---
+  int get easySlotsIndex => _prefs.getInt(_keyEasySlotsIndex) ?? 1;
+  Future<void> setEasySlotsIndex(int index) =>
+      _prefs.setInt(_keyEasySlotsIndex, index);
+
+  // --- عدد التلميحات المتبقية (مستقل عن أي شاشة، يُحفظ دائماً) ---
+  static const int defaultHintsCount = 5;
+
+  int get hintsCount => _prefs.getInt(_keyHintsCount) ?? defaultHintsCount;
+
+  Future<void> setHintsCount(int count) async {
+    await _prefs.setInt(_keyHintsCount, count);
+    notifyListeners();
+  }
+  static const String _keyUndoCount = 'undoCount';
+  static const int defaultUndoCount = 10;
+
+  int get undoCount => _prefs.getInt(_keyUndoCount) ?? defaultUndoCount;
+
+  Future<void> setUndoCount(int count) async {
+    await _prefs.setInt(_keyUndoCount, count);
+    notifyListeners();
+  }
+
+  static const String _keyLevelStarsPrefix = 'level_stars_';
+
+  /// جلب النجوم للمرحلة
+  int getStarsForLevel(int levelNumber) {
+    return _prefs.getInt('$_keyLevelStarsPrefix$levelNumber') ?? 0;
+  }
+
+  /// حفظ النجوم (يحفظ القيمة الأعلى فقط)
+  Future<void> saveStarsForLevel(int levelNumber, int stars) async {
+    final currentStars = getStarsForLevel(levelNumber);
+    if (stars > currentStars) {
+      await _prefs.setInt('$_keyLevelStarsPrefix$levelNumber', stars);
+      notifyListeners();
+    }
+  }
+
+  static const String _keyLevelSlotsPrefix = 'level_slots_';
+  static const String _keyLevelDifficultyPrefix = 'level_diff_';
+
+  /// حفظ بيانات المستوى (عدد العلب والصعوبة)
+  Future<void> saveLevelConfig(int levelNumber, int slotCount, String difficulty) async {
+    await _prefs.setInt('$_keyLevelSlotsPrefix$levelNumber', slotCount);
+    await _prefs.setString('$_keyLevelDifficultyPrefix$levelNumber', difficulty);
+  }
+
+  /// جلب عدد العلب المخصص للمستوى
+  int getSlotsForLevel(int levelNumber) {
+    return _prefs.getInt('$_keyLevelSlotsPrefix$levelNumber') ?? ((4 + (levelNumber % 8)).clamp(4, 12));
+  }
+
+  /// جلب صعوبة المستوى (افتراضي medium)
+  Difficulty getDifficultyForLevel(int levelNumber) {
+    final diffStr = _prefs.getString('$_keyLevelDifficultyPrefix$levelNumber');
+    if (diffStr == null) return Difficulty.medium;
+    return Difficulty.values.firstWhere(
+      (e) => e.name == diffStr,
+      orElse: () => Difficulty.medium,
+    );
+  }
+}
+
+/// يُهيَّأ إجبارياً بـ main() قبل تشغيل التطبيق عبر overrideWith.
+///
+/// ChangeNotifierProvider عشان أي واجهة تراقب قيمة قابلة للتبديل (زي
+/// الصوت/الموسيقى/الاهتزاز/التلميحات) تتحدث تلقائياً بدون setState() يدوي.
+final persistenceServiceProvider = ChangeNotifierProvider<PersistenceService>((ref) {
+  throw UnimplementedError(
+    'PersistenceService لازم يتم تهيئته بـ main() قبل تشغيل التطبيق '
+    '(عبر persistenceServiceProvider.overrideWith).',
+  );
+});
+</file>
+
+<file path="features/game/domain/game_entities.dart">
+enum Difficulty { easy, medium, hard }
+
+/// تعريف الألوان/القطع يعتمد على الفهارس الرقمية المباشرة (0 - 16)
+enum CanColor {
+  c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16,
+}
+
+class Can {
+  final String id;
+  final CanColor color;
+
+  const Can({required this.id, required this.color});
+
+  Can copyWith({String? id, CanColor? color}) {
+    return Can(id: id ?? this.id, color: color ?? this.color);
+  }
+}
+
+class GameLevel {
+  final int levelNumber;
+  final int slotCount;
+  final List<Can> secretSequence;
+
+  const GameLevel({
+    required this.levelNumber,
+    required this.slotCount,
+    required this.secretSequence,
+  });
+
+  GameLevel copyWith({
+    int? levelNumber,
+    int? slotCount,
+    List<Can>? secretSequence,
+  }) {
+    return GameLevel(
+      levelNumber: levelNumber ?? this.levelNumber,
+      slotCount: slotCount ?? this.slotCount,
+      secretSequence: secretSequence ?? this.secretSequence,
+    );
+  }
+}
+
+class GameState {
+  final GameLevel currentLevel;
+  final List<Can> playerRow;
+  final List<List<Can>> moveHistory;
+  final Difficulty difficulty;
+  final int movesCount;
+  final int? selectedCanIndex;
+  final int currentSlots; // لحفظ عدد القطع عند الانتقال بين المستويات
+  final int elapsedSeconds; // الوقت المنقضي منذ بداية المستوى الحالي (يُستخدم بالمستوى الصعب فقط)
+
+  const GameState({
+    required this.currentLevel,
+    required this.playerRow,
+    this.moveHistory = const [],
+    required this.difficulty,
+    required this.currentSlots,
+    this.movesCount = 0,
+    this.selectedCanIndex,
+    this.elapsedSeconds = 0,
+  });
+
+  /// عدد التطابقات الصحيحة بين ترتيب اللاعب والتسلسل السري.
+  int get correctMatches {
+    int matches = 0;
+    for (int i = 0; i < playerRow.length; i++) {
+      if (playerRow[i].color == currentLevel.secretSequence[i].color) {
+        matches++;
+      }
+    }
+    return matches;
+  }
+
+  bool get isLevelComplete => correctMatches == currentLevel.slotCount;
+
+  /// نسخة جديدة من الحالة مع تحديث الحقول المُمرَّرة فقط.
+  ///
+  /// ملاحظة: [selectedCanIndex] يُصفَّر افتراضياً عند عدم تمرير قيمة جديدة
+  /// صراحة (استخدم [keepSelectedCanIndex] للاحتفاظ بالقيمة الحالية).
+  GameState copyWith({
+    GameLevel? currentLevel,
+    List<Can>? playerRow,
+    List<List<Can>>? moveHistory,
+    Difficulty? difficulty,
+    int? currentSlots,
+    int? movesCount,
+    int? selectedCanIndex,
+    bool keepSelectedCanIndex = false,
+    int? elapsedSeconds,
+  }) {
+    return GameState(
+      currentLevel: currentLevel ?? this.currentLevel,
+      playerRow: playerRow ?? this.playerRow,
+      moveHistory: moveHistory ?? this.moveHistory,
+      difficulty: difficulty ?? this.difficulty,
+      currentSlots: currentSlots ?? this.currentSlots,
+      movesCount: movesCount ?? this.movesCount,
+      selectedCanIndex: selectedCanIndex ??
+          (keepSelectedCanIndex ? this.selectedCanIndex : null),
+      elapsedSeconds: elapsedSeconds ?? this.elapsedSeconds,
+    );
+  }
+}
+</file>
+
+<file path="features/game/domain/lottie_overlay.dart">
+import 'package:flutter/material.dart';
+import 'package:lottie/lottie.dart';
+
+void showLottieOnTop(BuildContext context, String assetPath) {
+  // استخدام rootNavigator لتضمين التأثير في الشاشة العلوية المطلقة
+  final overlay = Navigator.of(context, rootNavigator: true).overlay;
+  if (overlay == null) return;
+
+  late OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (context) => Positioned.fill(
+      child: IgnorePointer( // لمنع حجب اللمسات عن الـ Dialog
+        child: Material(
+          color: Colors.transparent,
+          child: Center(
+            child: Lottie.asset(
+              assetPath,
+              repeat: false,
+              onLoaded: (composition) {
+                // إزالة التأثير تلقائياً بعد انتهاء مدة الانيميشن
+                Future.delayed(composition.duration, () {
+                  if (entry.mounted) {
+                    entry.remove();
+                  }
+                });
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  overlay.insert(entry);
+}
+</file>
+
+<file path="features/game/domain/star_calculator.dart">
+int calculateStars({required int slotCount, required int movesCount}) {
+  switch (slotCount) {
+    case 4:
+      if (movesCount <= 4) return 3;
+      if (movesCount <= 7) return 2;
+      return 1;
+    case 5:
+      if (movesCount <= 5) return 3;
+      if (movesCount <= 8) return 2;
+      return 1;
+    case 6:
+      if (movesCount <= 7) return 3;
+      if (movesCount <= 11) return 2;
+      return 1;
+    case 7:
+      if (movesCount <= 9) return 3;
+      if (movesCount <= 14) return 2;
+      return 1;
+    case 8:
+      if (movesCount <= 11) return 3;
+      if (movesCount <= 17) return 2;
+      return 1;
+    case 9:
+      if (movesCount <= 13) return 3;
+      if (movesCount <= 20) return 2;
+      return 1;
+    case 10:
+      if (movesCount <= 16) return 3;
+      if (movesCount <= 24) return 2;
+      return 1;
+    case 11:
+      if (movesCount <= 19) return 3;
+      if (movesCount <= 28) return 2;
+      return 1;
+    case 12:
+      if (movesCount <= 22) return 3;
+      if (movesCount <= 32) return 2;
+      return 1;
+    default:
+      if (movesCount <= slotCount + 2) return 3;
+      if (movesCount <= slotCount * 2) return 2;
+      return 1;
+  }
+}
+</file>
+
+<file path="features/game/presentation/can_widget.dart">
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/config/game_config.dart';
+import '../../shop/presentation/selected_theme_notifier.dart';
+import '../domain/game_entities.dart';
+
+class CanWidget extends ConsumerStatefulWidget {
+  final Can can;
+  final bool isSelected;
+  final bool isDragged;
+  final bool isSmall;
+  final int itemsInRow;
+  final bool isCorrect;
+  final Duration showDuration;
+
+  const CanWidget({
+    super.key,
+    required this.can,
+    this.isSelected = false,
+    this.isDragged = false,
+    this.isSmall = false,
+    this.itemsInRow = 6,
+    this.isCorrect = false,
+    this.showDuration = const Duration(seconds: 1),
+  });
+
+  @override
+  ConsumerState<CanWidget> createState() => _CanWidgetState();
+}
+
+class _CanWidgetState extends ConsumerState<CanWidget> {
+  bool _showCheck = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isCorrect && !widget.isSmall) {
+      _triggerCheckAnimation();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CanWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.isSmall && widget.isCorrect && !oldWidget.isCorrect) {
+      _triggerCheckAnimation();
+    }
+  }
+
+  void _triggerCheckAnimation() {
+    setState(() {
+      _showCheck = true;
+    });
+
+    Future.delayed(widget.showDuration, () {
+      if (mounted) {
+        setState(() {
+          _showCheck = false;
+        });
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedTheme = ref.watch(selectedThemeProvider);
+    final String assetPath = selectedTheme.getItemAssetPath(widget.can.color.index);
+
+    final double width = widget.isSmall
+        ? 32.0
+        : GameConfig.getResponsiveCanWidth(context, widget.itemsInRow);
+    final double height =
+        widget.isSmall ? 52.0 : GameConfig.getResponsiveCanHeight(width);
+
+    return RepaintBoundary(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 50),
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(50),
+          boxShadow: widget.isSelected
+              ? [
+                  BoxShadow(
+                    color: GameConfig.highlightColor.withValues(alpha: 1.0),
+                    blurRadius: GameConfig.highlightBlurRadius,
+                    spreadRadius: GameConfig.highlightSpreadRadius,
+                  ),
+                ]
+              : null,
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Image.asset(assetPath, fit: BoxFit.contain),
+            if (!widget.isSmall)
+              AnimatedOpacity(
+                opacity: _showCheck ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 300),
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withOpacity(0.85),
+                    shape: BoxShape.circle,
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black26,
+                        blurRadius: 4,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    color: Colors.white,
+                    size: 24,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+</file>
+
+<file path="features/game/presentation/game_notifier.dart">
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/services/audio_service.dart';
+import 'package:test_app/core/services/persistence_service.dart';
+import 'package:test_app/features/game/domain/game_entities.dart';
+import 'package:test_app/features/shop/domain/item_theme_model.dart';
+import 'package:test_app/features/shop/presentation/selected_theme_notifier.dart';
+
+class GameNotifier extends Notifier<GameState> {
+  final Random _random = Random();
+  Timer? _ticker;
+
+  @override
+  GameState build() {
+    ref.onDispose(() => _ticker?.cancel());
+    // الوضع الافتراضي عند فتح التطبيق
+    return _generateNewState(1, Difficulty.easy, 4);
+  }
+
+  /// بدء لعبة جديدة من شاشة البداية.
+  ///
+  /// يتم اختيار ثيم عشوائي وتطبيقه عند بدء كل لعبة جديدة.
+  void startGame(Difficulty difficulty, int slots) {
+    // 💡 اختيار وتطبيق ثيم عشوائي من الثيمات المتاحة
+    final randomTheme = availableThemes[_random.nextInt(availableThemes.length)];
+    ref.read(selectedThemeProvider.notifier).setTheme(randomTheme);
+
+    final startLevel = difficulty == Difficulty.easy
+        ? 1
+        : ref.read(persistenceServiceProvider).highestUnlockedLevel;
+
+    state = _generateNewState(startLevel, difficulty, slots);
+    _syncTicker();
+  }
+
+  /// الانتقال للمرحلة التالية (يحافظ على إعدادات المستوى السهل، ويولّد
+  /// عشوائياً للمتوسط والصعب)
+  void nextLevel() {
+    final nextLevelNumber = state.currentLevel.levelNumber + 1;
+    state = _generateNewState(
+      nextLevelNumber,
+      state.difficulty,
+      state.currentSlots, // يُستخدم فقط لوضع السهل
+    );
+    _syncTicker();
+  }
+/// بدء مستوى محدد باسمه/رقمه وقراءة إعداداته من PersistenceService
+  void startLevel(int levelNumber) {
+    final persistence = ref.read(persistenceServiceProvider);
+    
+    // جلب الإعدادات المحفوظة سابقاً أو التوليد الافتراضي
+    final difficulty = persistence.getDifficultyForLevel(levelNumber);
+    final slots = persistence.getSlotsForLevel(levelNumber);
+
+    final randomTheme = availableThemes[_random.nextInt(availableThemes.length)];
+    ref.read(selectedThemeProvider.notifier).setTheme(randomTheme);
+
+    state = _generateNewState(levelNumber, difficulty, slots);
+    _syncTicker();
+  }
+
+  /// توليد حالة اللعبة وحفظ إعدادات المستوى المختار
+  GameState _generateNewState(int levelNumber, Difficulty difficulty, int slots) {
+    int actualSlots = slots;
+
+    if (difficulty == Difficulty.medium && slots == 4) {
+      actualSlots = 5 + _random.nextInt(6);
+    } else if (difficulty == Difficulty.hard && slots == 4) {
+      actualSlots = 7 + _random.nextInt(6);
+    }
+
+    // حفظ إعدادات المستوى لاسترجاعها بنفس العلب والصعوبة لاحقاً
+    ref.read(persistenceServiceProvider).saveLevelConfig(
+      levelNumber,
+      actualSlots,
+      difficulty.name,
+    );
+
+    final level = _generateLevel(levelNumber, difficulty, actualSlots);
+
+    List<Can> shuffledRow;
+    do {
+      shuffledRow = List<Can>.from(level.secretSequence)..shuffle(_random);
+    } while (_countMatches(shuffledRow, level.secretSequence) > 0);
+
+    return GameState(
+      currentLevel: level,
+      playerRow: shuffledRow,
+      difficulty: difficulty,
+      currentSlots: actualSlots,
+      movesCount: 0,
+      elapsedSeconds: 0,
+    );
+  }
+
+  GameLevel _generateLevel(int levelNumber, Difficulty difficulty, int slots) {
+    final selectedTheme = ref.read(selectedThemeProvider);
+    final int availableCount = min(selectedTheme.itemsCount, CanColor.values.length);
+    final availableColors = CanColor.values.take(availableCount).toList();
+    final int safeSlots = min(slots, availableCount);
+
+    List<CanColor> colors;
+
+    if (difficulty == Difficulty.easy) {
+      // السهل: يُسمح بتكرار القطع
+      colors = List.generate(
+        safeSlots,
+        (_) => availableColors[_random.nextInt(availableColors.length)],
+      );
+    } else {
+      // المتوسط والصعب: قطع فريدة (لا تكرار)
+      final shuffledColors = List<CanColor>.from(availableColors)..shuffle(_random);
+      colors = shuffledColors.take(safeSlots).toList();
+    }
+
+    final sequence = List.generate(
+      safeSlots,
+      (index) => Can(id: 'can_$index', color: colors[index]),
+    );
+
+    return GameLevel(levelNumber: levelNumber, slotCount: safeSlots, secretSequence: sequence);
+  }
+
+  int _countMatches(List<Can> row, List<Can> secret) {
+    int matches = 0;
+    for (int i = 0; i < row.length; i++) {
+      if (row[i].color == secret[i].color) matches++;
+    }
+    return matches;
+  }
+
+  void selectCan(int index) {
+    if (state.selectedCanIndex == null) {
+      ref.read(audioServiceProvider).playTap();
+      state = state.copyWith(selectedCanIndex: index);
+    } else {
+      swapCans(state.selectedCanIndex!, index);
+    }
+  }
+
+  void swapCans(int index1, int index2) {
+    ref.read(audioServiceProvider).playSwap();
+
+    final previousRow = List<Can>.from(state.playerRow);
+    final newPlayerRow = List<Can>.from(state.playerRow);
+    final temp = newPlayerRow[index1];
+    newPlayerRow[index1] = newPlayerRow[index2];
+    newPlayerRow[index2] = temp;
+
+    final newMovesCount = state.movesCount + 1;
+    var newSecretSequence = state.currentLevel.secretSequence;
+
+    if (state.difficulty == Difficulty.hard && newMovesCount % 5 == 0) {
+      newSecretSequence = _shuffleUnmatchedPair(newPlayerRow, newSecretSequence);
+    }
+
+    // إضافة الترتيب الحالي إلى سجل الحركات
+    final updatedHistory = List<List<Can>>.from(state.moveHistory)..add(previousRow);
+
+    final newState = state.copyWith(
+      currentLevel: state.currentLevel.copyWith(secretSequence: newSecretSequence),
+      playerRow: newPlayerRow,
+      movesCount: newMovesCount,
+      moveHistory: updatedHistory, // حفظ السجل المحدث
+    );
+
+    _triggerHapticFeedback(previousMatches: state.correctMatches, newState: newState);
+    state = newState;
+
+    if (newState.isLevelComplete) {
+      _unlockNextLevelIfNeeded(newState.currentLevel.levelNumber);
+      _ticker?.cancel();
+    }
+  }
+
+  /// التراجع عن آخر حركة وإزالتها من السجل
+  bool undoLastMove() {
+    if (state.moveHistory.isEmpty) return false;
+
+    // جلب آخر حالة وحذفها من القائمة
+    final history = List<List<Can>>.from(state.moveHistory);
+    final lastRow = history.removeLast();
+
+    state = state.copyWith(
+      playerRow: lastRow,
+      movesCount: state.movesCount > 0 ? state.movesCount - 1 : 0,
+      moveHistory: history,
+    );
+    return true;
+  }
+
+  List<Can> _shuffleUnmatchedPair(List<Can> playerRow, List<Can> secretSequence) {
+    final unmatchedIndices = <int>[
+      for (int i = 0; i < playerRow.length; i++)
+        if (playerRow[i].color != secretSequence[i].color) i,
+    ];
+
+    if (unmatchedIndices.length < 2) return secretSequence;
+
+    unmatchedIndices.shuffle(_random);
+    final i1 = unmatchedIndices[0];
+    final i2 = unmatchedIndices[1];
+
+    final newSequence = List<Can>.from(secretSequence);
+    final temp = newSequence[i1];
+    newSequence[i1] = newSequence[i2];
+    newSequence[i2] = temp;
+    return newSequence;
+  }
+
+  void _triggerHapticFeedback({
+    required int previousMatches,
+    required GameState newState,
+  }) {
+    final isVibrationEnabled = ref.read(persistenceServiceProvider).isVibrationEnabled;
+    if (!isVibrationEnabled) return;
+
+    if (newState.isLevelComplete) {
+      HapticFeedback.heavyImpact();
+    } else if (newState.correctMatches > previousMatches) {
+      HapticFeedback.mediumImpact();
+    } else {
+      HapticFeedback.selectionClick();
+    }
+  }
+
+  void _unlockNextLevelIfNeeded(int completedLevelNumber) {
+    final persistence = ref.read(persistenceServiceProvider);
+    final nextLevel = completedLevelNumber + 1;
+    if (nextLevel > persistence.highestUnlockedLevel) {
+      persistence.setHighestUnlockedLevel(nextLevel);
+    }
+  }
+
+  void _syncTicker() {
+    _ticker?.cancel();
+    if (state.difficulty != Difficulty.hard) return;
+
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      state = state.copyWith(
+        elapsedSeconds: state.elapsedSeconds + 1,
+        keepSelectedCanIndex: true,
+      );
+    });
+  }
+
+  
+  
+}
+
+final gameProvider = NotifierProvider<GameNotifier, GameState>(GameNotifier.new);
+</file>
+
+<file path="features/game/presentation/game_screen.dart">
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/services/audio_service.dart';
+import 'package:test_app/core/services/google_ad.dart';
+import 'package:test_app/core/services/persistence_service.dart';
+import 'package:test_app/features/game/domain/lottie_overlay.dart';
+import 'package:test_app/features/game/domain/star_calculator.dart';
+import 'package:test_app/features/home/presentation/home_screen.dart';
+import 'package:test_app/features/settings/presentation/setting_dialog.dart';
+import '../../../core/config/game_config.dart';
+import '../../shop/domain/item_theme_model.dart';
+import '../../shop/presentation/selected_theme_notifier.dart';
+import 'game_notifier.dart';
+import 'can_widget.dart';
+import '../domain/game_entities.dart';
+import 'win_dialog.dart';
+
+class GameScreen extends ConsumerStatefulWidget {
+  const GameScreen({super.key});
+
+  @override
+  ConsumerState<GameScreen> createState() => _GameScreenState();
+}
+
+class _GameScreenState extends ConsumerState<GameScreen> {
+  static const _secretRevealDuration = Duration(seconds: 3);
+  static const _winDialogDelay = Duration(milliseconds: 50);
+
+  bool _showSecretSequence = true;
+  Timer? _hideTimer;
+
+  bool _isWinDialogScheduledOrShowing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _startHideTimer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(audioServiceProvider).startMusic();
+    });
+  }
+
+  void _startHideTimer() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(_secretRevealDuration, () {
+      if (mounted) setState(() => _showSecretSequence = false);
+    });
+  }
+
+  void _useUndo() {
+    final persistence = ref.read(persistenceServiceProvider);
+    final currentUndoCount = persistence.undoCount;
+
+    if (currentUndoCount > 0) {
+      final didUndo = ref.read(gameProvider.notifier).undoLastMove();
+      if (didUndo) {
+        persistence.setUndoCount(currentUndoCount - 1);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No moves to undo!'),
+            duration: Duration(seconds: 1),
+          ),
+        );
+      }
+    } else {
+      final adService = ref.read(adServiceProvider);
+      adService.showRewardedAd(
+        onRewardEarned: () {
+          if (mounted) {
+            ref.read(persistenceServiceProvider).setUndoCount(10);
+          }
+        },
+        onAdNotReady: () {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Ad is still loading, try again in a moment'),
+                duration: Duration(seconds: 2),
+              ),
+            );
+          }
+        },
+      );
+    }
+  }
+
+  void _useHint() {
+    final persistence = ref.read(persistenceServiceProvider);
+    final currentHints = persistence.hintsCount;
+
+    if (currentHints > 0) {
+      persistence.setHintsCount(currentHints - 1);
+      setState(() => _showSecretSequence = true);
+      _startHideTimer();
+    } else {
+      final adService = ref.read(adServiceProvider);
+      adService.showRewardedAd(
+        onRewardEarned: () {
+          if (mounted) {
+            ref.read(persistenceServiceProvider).setHintsCount(currentHints + 5);
+          }
+        },
+        onAdNotReady: () {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Ad is still loading, try again in a moment'),
+                duration: Duration(seconds: 2),
+              ),
+            );
+          }
+        },
+      );
+    }
+  }
+
+  void _onLevelChanged() {
+    setState(() {
+      _showSecretSequence = true;
+      _isWinDialogScheduledOrShowing = false;
+    });
+    _startHideTimer();
+  }
+
+  void _maybeScheduleWinDialog(GameState next) {
+    if (!next.isLevelComplete || _isWinDialogScheduledOrShowing) return;
+
+    _isWinDialogScheduledOrShowing = true;
+
+    Future.delayed(_winDialogDelay, () {
+      if (mounted) _showWinDialog(context, next);
+    });
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<GameState>(gameProvider, (previous, next) {
+      final isNewLevel =
+          previous?.currentLevel.levelNumber != next.currentLevel.levelNumber;
+      if (isNewLevel) _onLevelChanged();
+      _maybeScheduleWinDialog(next);
+    });
+
+    final gameState = ref.watch(gameProvider);
+    final gameNotifier = ref.read(gameProvider.notifier);
+    final selectedTheme = ref.watch(selectedThemeProvider);
+    final persistence = ref.watch(persistenceServiceProvider);
+
+    final String backgroundImage = selectedTheme.bgPath;
+    final rows = _splitIntoRows(gameState.playerRow);
+
+    return PopScope(
+      canPop: false, // منع الخروج الافتراضي عبر pop
+    onPopInvokedWithResult: (didPop, result) {
+      if (didPop) return;
+      
+      // تشغيل صوت الضغطة
+      ref.read(audioServiceProvider).playTap();
+
+      // العودة مباشرة للشاشة الرئيسية وتصفير الـ Stack
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const HomeScreen()),
+        (route) => false,
+      );
+    },
+
+      child: Scaffold(
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: Image.asset(backgroundImage, fit: BoxFit.cover, alignment: Alignment.topCenter),
+            ),
+            SafeArea(
+              child: Stack(
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildTopBar(context, gameState, selectedTheme, persistence.hintsCount, persistence.undoCount),
+                  ),
+                  Align(
+                    alignment: Alignment.center,
+                    child: _buildCansGrid(rows, gameState, gameNotifier),
+                  ),
+                  Positioned(
+                    bottom: 120,
+                    left: 0,
+                    right: 0,
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 250),
+                      opacity: _showSecretSequence ? 1.0 : 0.0,
+                      child: _buildReferenceRow(gameState.currentLevel.secretSequence),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<List<Can>> _splitIntoRows(List<Can> playerRow) {
+    if (playerRow.length <= 6) return [playerRow];
+    final mid = (playerRow.length / 2).ceil();
+    return [playerRow.sublist(0, mid), playerRow.sublist(mid)];
+  }
+
+  static String formatTime(int totalSeconds) {
+    final minutes = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  Widget _buildTopBar(
+    BuildContext context,
+    GameState gameState,
+    ItemThemeModel selectedTheme,
+    int hintsCount,
+    int undoCount,
+  ) {
+    final showTimer = gameState.difficulty == Difficulty.hard;
+
+    return Column(
+      children: [
+        Container(
+          height: 70,
+          padding: const EdgeInsets.symmetric(horizontal: 12.0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  GestureDetector(
+        onTap: () {
+      ref.read(audioServiceProvider).playTap();
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const HomeScreen()),
+        (route) => false,
+      );
+    },
+    child: Image.asset(GameConfig.getIconAsset('home1.png'), width: 40, height: 40),
+  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () => showDialog(
+                      context: context,
+                      barrierDismissible: true,
+                      builder: (context) => const SettingsDialog(),
+                    ),
+                    child: Image.asset(GameConfig.getIconAsset('settings.png'), width: 40, height: 40),
+                  ),
+                  const SizedBox(width: 6),
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Image.asset(GameConfig.getIconAsset('lvl.png'), width: 100, height: 40),
+                      Text(
+                        gameState.difficulty == Difficulty.easy
+                            ? 'Free Play'
+                            : 'Level ${gameState.currentLevel.levelNumber}',
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                  if (showTimer) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      formatTime(gameState.elapsedSeconds),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        shadows: [Shadow(blurRadius: 6, color: Colors.black)],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              Row(
+                children: [
+                  GestureDetector(
+                    onTap: _useUndo,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Image.asset(GameConfig.getIconAsset('undo2.png'), width: 80, height: 40),
+                        Positioned(
+                          right: 12,
+                          child: Text('$undoCount', style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: _useHint,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Image.asset(GameConfig.getIconAsset('hint.png'), width: 80, height: 40),
+                        Positioned(
+                          right: 12,
+                          child: Text('$hintsCount', style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () {
+                      final adService = ref.read(adServiceProvider);
+                      adService.showRewardedAd(
+                        onRewardEarned: () {
+                          if (mounted) {
+                            final currentIndex = availableThemes.indexWhere((t) => t.id == selectedTheme.id);
+                            final nextIndex = (currentIndex + 1) % availableThemes.length;
+                            ref.read(selectedThemeProvider.notifier).setTheme(availableThemes[nextIndex]);
+                          }
+                        },
+                        onAdNotReady: () {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Ad is still loading, try again in a moment'),
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
+                          }
+                        },
+                      );
+                    },
+                    child: Image.asset(GameConfig.getIconAsset('theme.png'), width: 40, height: 40),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 60),
+        Text(
+          '${gameState.correctMatches} / ${gameState.currentLevel.slotCount}',
+          style: const TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+            shadows: [Shadow(blurRadius: 12, color: Colors.black)],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCansGrid(List<List<Can>> rows, GameState gameState, GameNotifier gameNotifier) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: rows.asMap().entries.map((entry) {
+        final rowIndex = entry.key;
+        final baseIndex = rowIndex == 0 ? 0 : rows[0].length;
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12.0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: entry.value.asMap().entries.map((canEntry) {
+              final index = baseIndex + canEntry.key;
+              final canWidth = GameConfig.getResponsiveCanWidth(context, entry.value.length);
+              final canHeight = GameConfig.getResponsiveCanHeight(canWidth);
+
+              final bool isCorrect =
+                  canEntry.value.color == gameState.currentLevel.secretSequence[index].color;
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                child: RepaintBoundary(
+                  child: GestureDetector(
+                    onTap: () {
+                      gameNotifier.selectCan(index);
+                    },
+                    child: DragTarget<int>(
+                      onAcceptWithDetails: (details) => gameNotifier.swapCans(details.data, index),
+                      builder: (context, candidateData, rejectedData) => Draggable<int>(
+                        data: index,
+                        feedback: Material(
+                          color: Colors.transparent,
+                          child: SizedBox(
+                            width: canWidth,
+                            height: canHeight,
+                            child: CanWidget(
+                              can: canEntry.value, 
+                              isDragged: true, 
+                              itemsInRow: entry.value.length,
+                              isCorrect: isCorrect,
+                            ),
+                          ),
+                        ),
+                        childWhenDragging: Opacity(
+                          opacity: 0.2,
+                          child: CanWidget(
+                            can: canEntry.value,
+                            itemsInRow: entry.value.length,
+                            isCorrect: isCorrect,
+                          ),
+                        ),
+                        child: CanWidget(
+                          can: canEntry.value,
+                          isSelected: gameState.selectedCanIndex == index,
+                          itemsInRow: entry.value.length,
+                          isCorrect: isCorrect,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  void _showWinDialog(BuildContext context, GameState state) {
+    ref.read(audioServiceProvider).playWin();
+    final stars = calculateStars(
+      slotCount: state.currentLevel.slotCount,
+      movesCount: state.movesCount,
+    );
+
+    ref.read(persistenceServiceProvider).saveStarsForLevel(
+      state.currentLevel.levelNumber,
+      stars,
+    );
+
+    showLottieOnTop(context, GameConfig.confetti);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          showLottieOnTop(dialogContext, GameConfig.confetti);
+        });
+        return WinDialog(
+          moves: state.movesCount,
+          stars: stars,
+          elapsedSeconds:
+              state.difficulty == Difficulty.hard ? state.elapsedSeconds : null,
+          onHomeTap: () {
+            Navigator.pop(dialogContext);
+            Navigator.pop(context);
+          },
+          onNextLevelTap: () {
+            Navigator.pop(dialogContext);
+            ref.read(gameProvider.notifier).nextLevel();
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildReferenceRow(List<Can> sequence) {
+    final refRows = _splitIntoRows(sequence);
+
+    return RepaintBoundary(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: refRows.map((row) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2.0),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: row.map((can) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2.0),
+                  child: CanWidget(can: can, isSmall: true),
+                );
+              }).toList(),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+</file>
+
+<file path="features/game/presentation/win_dialog.dart">
+import 'package:flutter/material.dart';
+import '../../../core/config/game_config.dart';
+
+class WinDialog extends StatelessWidget {
+  final int moves;
+  final int stars;
+  final int? elapsedSeconds;
+  final VoidCallback onHomeTap;
+  final VoidCallback onNextLevelTap;
+
+  const WinDialog({
+    super.key,
+    required this.moves,
+    required this.stars,
+    this.elapsedSeconds,
+    required this.onHomeTap,
+    required this.onNextLevelTap,
+  });
+
+  static String _formatTime(int totalSeconds) {
+    final minutes = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final validStars = stars.clamp(1, 3);
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) onHomeTap();
+      },
+      child: Stack(
+        children: [
+        
+          // --- نافذة الفوز الرئيسية ---
+          Center(
+            child: Dialog(
+              backgroundColor: Colors.transparent,
+              insetPadding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Stack(
+                alignment: Alignment.center,
+                clipBehavior: Clip.none,
+                children: [
+                  // --- الحاوية الرئيسية للخلفية والمحتويات ---
+                  Container(
+                    width: 400,
+                    height: 400,
+                    decoration: BoxDecoration(
+                      image: DecorationImage(
+                        image: AssetImage(GameConfig.getIconAsset('winscreen.png')),
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const SizedBox(height: 50),
+                        const Text(
+                          'STAGE CLEAR!',
+                          style: TextStyle(
+                            color: Colors.amber,
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 2.0,
+                            shadows: [Shadow(blurRadius: 8, color: Colors.black)],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Text(
+                              'Moves          $moves  ',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (elapsedSeconds != null) ...[
+                              const Divider(
+                                indent: 90.0,
+                                endIndent: 90.0,
+                                color: Colors.white30,
+                                thickness: 1,
+                                height: 12,
+                              ),
+                              Text(
+                                '  Time        ${_formatTime(elapsedSeconds!)}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 45),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.start,
+                          children: [
+                            const SizedBox(width: 78),
+                            GestureDetector(
+                              onTap: onHomeTap,
+                              child: Container(
+                                color: const Color.fromARGB(0, 255, 193, 7),
+                                child: const SizedBox(width: 125, height: 50),
+                              ),
+                            ),
+                            const SizedBox(width: 50),
+                            GestureDetector(
+                              onTap: onNextLevelTap,
+                              child: Container(
+                                color: const Color.fromARGB(0, 68, 137, 255),
+                                child: const SizedBox(width: 140, height: 50),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // --- صورة النجوم متموضعة فوق الحافة العلوية ---
+                  Positioned(
+                    top: 0,
+                    child: Image.asset(
+                      GameConfig.getIconAsset('star$validStars.png'),
+                      height: 75,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+</file>
+
+<file path="features/home/presentation/home_screen.dart">
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/config/game_config.dart';
+import 'package:test_app/core/services/audio_service.dart';
+import 'package:test_app/core/services/persistence_service.dart';
+import 'package:test_app/features/game/domain/game_entities.dart';
+import 'package:test_app/features/game/presentation/game_notifier.dart';
+import 'package:test_app/features/game/presentation/game_screen.dart';
+import 'package:test_app/features/home/presentation/level_selection_screen.dart';
+
+class HomeScreen extends ConsumerStatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  static const List<String> _slotOptions = [
+    'Random', '4', '5', '6', '7', '8', '9', '10', '11', '12',
+  ];
+
+  Difficulty _difficulty = Difficulty.easy;
+  late int _slotIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _slotIndex = ref.read(persistenceServiceProvider).easySlotsIndex;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(audioServiceProvider).startMusic();
+    });
+  }
+
+  void _toggleDifficulty() {
+    ref.read(audioServiceProvider).playTap();
+    setState(() {
+      _difficulty = switch (_difficulty) {
+        Difficulty.easy => Difficulty.medium,
+        Difficulty.medium => Difficulty.hard,
+        Difficulty.hard => Difficulty.easy,
+      };
+    });
+  }
+
+  void _incrementSlots() {
+    ref.read(audioServiceProvider).playTap();
+    setState(() {
+      _slotIndex = (_slotIndex + 1) % _slotOptions.length;
+    });
+    ref.read(persistenceServiceProvider).setEasySlotsIndex(_slotIndex);
+  }
+
+  void _startGame() {
+    ref.read(audioServiceProvider).playTap();
+
+    int slots = 4;
+    if (_difficulty == Difficulty.easy) {
+      final option = _slotOptions[_slotIndex];
+      slots = option == 'Random' ? (4 + Random().nextInt(9)) : int.parse(option);
+    }
+
+    ref.read(gameProvider.notifier).startGame(_difficulty, slots);
+    Navigator.push(context, MaterialPageRoute(builder: (_) => const GameScreen()));
+  }
+
+  void _openLevelSelection() {
+    ref.read(audioServiceProvider).playTap();
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const LevelSelectionScreen()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEasy = _difficulty == Difficulty.easy;
+    final difficultyText = _difficulty.name.toUpperCase();
+    final slotsText = _slotOptions[_slotIndex];
+    final screenWidth = MediaQuery.of(context).size.width;
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          Positioned.fill(child: Image.asset(GameConfig.startBackground, fit: BoxFit.cover)),
+          Center(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // اللوجو أعلى زر Start
+                  Image.asset(
+                    GameConfig.logo,
+                    width: 360,
+                    fit: BoxFit.contain,
+                  ),
+                  const SizedBox(height: 30),
+                  // زر بدء اللعبة
+                  GestureDetector(
+                    onTap: _startGame,
+                    child: Image.asset(GameConfig.getIconAsset('start.png'), width: 160),
+                  ),
+                  const SizedBox(height: 16),
+                  // اختيار الصعوبة وعدد العناصر
+                  SizedBox(
+                    width: screenWidth,
+                    height: 60,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        GestureDetector(
+                          onTap: _toggleDifficulty,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Image.asset(GameConfig.getIconAsset('empty_btn.png'), width: 140),
+                              Text(
+                                difficultyText,
+                                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (isEasy)
+                          Positioned(
+                            left: (screenWidth / 2) + 80,
+                            child: GestureDetector(
+                              onTap: _incrementSlots,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  Image.asset(GameConfig.getIconAsset('count_btn.png'), width: 50),
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 2.0),
+                                    child: Text(
+                                      slotsText,
+                                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  // زر اختيار المستوى أسفل زر الصعوبة
+                  GestureDetector(
+                    onTap: _openLevelSelection,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Image.asset(GameConfig.getIconAsset('empty_btn.png'), width: 140),
+                        const Text(
+                          'LEVELS',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 60),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+</file>
+
+<file path="features/home/presentation/level_selection_screen.dart">
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/config/game_config.dart';
+import 'package:test_app/core/services/audio_service.dart';
+import 'package:test_app/core/services/persistence_service.dart';
+import 'package:test_app/features/game/presentation/game_notifier.dart';
+import 'package:test_app/features/game/presentation/game_screen.dart';
+
+class LevelSelectionScreen extends ConsumerStatefulWidget {
+  const LevelSelectionScreen({super.key});
+
+  @override
+  ConsumerState<LevelSelectionScreen> createState() =>
+      _LevelSelectionScreenState();
+}
+
+class _LevelSelectionScreenState extends ConsumerState<LevelSelectionScreen> {
+  final ScrollController _scrollController = ScrollController();
+  bool _showScrollToTop = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+
+    // التركيز والتحريك إلى المستوى الحقيقي المفتوح بعد بناء الواجهة
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollToCurrentLevel();
+    });
+  }
+
+  void _onScroll() {
+    // إظهار زر الصعود إذا نزل اللاعب مسافة 300 بكسل عن أعلى القائمة
+    if (_scrollController.offset > 300 && !_showScrollToTop) {
+      setState(() => _showScrollToTop = true);
+    } else if (_scrollController.offset <= 300 && _showScrollToTop) {
+      setState(() => _showScrollToTop = false);
+    }
+  }
+
+  void _scrollToCurrentLevel() {
+    final highestUnlocked =
+        ref.read(persistenceServiceProvider).highestUnlockedLevel;
+
+    // حساب الترتيب العكسي للوصول للمستوى المفتوح
+    final totalLevels = highestUnlocked < 50 ? 50 : highestUnlocked + 10;
+    final itemIndex = totalLevels - highestUnlocked;
+
+    // تقدير ارتفاع الصف للتمرين التلقائي إليه
+    final double rowHeight = 70.0;
+    final double targetOffset = (itemIndex / 5).floor() * rowHeight;
+
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        targetOffset.clamp(0.0, _scrollController.position.maxScrollExtent),
+        duration: const Duration(milliseconds: 600),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  void _scrollToTop() {
+    ref.read(audioServiceProvider).playTap();
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
+  }
+
+  void _onLevelTap(int levelNumber, bool isUnlocked) {
+    if (!isUnlocked) return;
+
+    ref.read(audioServiceProvider).playTap();
+    ref.read(gameProvider.notifier).startLevel(levelNumber);
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const GameScreen()),
+    );
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final persistence = ref.watch(persistenceServiceProvider);
+    final highestUnlocked = persistence.highestUnlockedLevel;
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Image.asset(
+              GameConfig.startBackground,
+              fit: BoxFit.cover,
+            ),
+          ),
+          SafeArea(
+            child: Column(
+              children: [
+                // الشريط العلوي
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16.0, vertical: 8.0),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      GestureDetector(
+                        onTap: () {
+                          ref.read(audioServiceProvider).playTap();
+                          Navigator.pop(context);
+                        },
+                        child: Image.asset(
+                          GameConfig.getIconAsset('home1.png'),
+                          width: 40,
+                          height: 40,
+                        ),
+                      ),
+                      const Text(
+                        'SELECT LEVEL',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          shadows: [Shadow(blurRadius: 8, color: Colors.black)],
+                        ),
+                      ),
+                      const SizedBox(width: 40),
+                    ],
+                  ),
+                ),
+
+                // شبكة التمرير الرأسي المستمر (من الأعلى للأقل)
+                // شبكة التمرير الرأسي للمستويات المفتوحة فقط
+                Expanded(
+                  child: GridView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.all(16.0),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 5,
+                      crossAxisSpacing: 10,
+                      mainAxisSpacing: 10,
+                      childAspectRatio: 0.85,
+                    ),
+                    itemCount: highestUnlocked, // عرض المستويات المفتوحة فقط
+                    itemBuilder: (context, index) {
+                      // بناء المستويات تنازلياً: أعلى مستوى مفتوح في الأعلى والمستوى 1 في الأسفل
+                      final levelNumber = highestUnlocked - index;
+                      final stars = persistence.getStarsForLevel(levelNumber);
+
+                      return _buildLevelCard(levelNumber, stars);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // زر الصعود للأعلى (Scroll To Top) يظهر عند الحاجة فقط
+          if (_showScrollToTop)
+            Positioned(
+              bottom: 24,
+              right: 24,
+              child: FloatingActionButton(
+                mini: true,
+                backgroundColor: Colors.amber,
+                onPressed: _scrollToTop,
+                child: const Icon(Icons.keyboard_arrow_up, color: Colors.black),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+Widget _buildLevelCard(int levelNumber, int stars) {
+    return GestureDetector(
+      onTap: () => _onLevelTap(levelNumber, true),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.5),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: Colors.amber,
+            width: 1.5,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              '$levelNumber',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(3, (i) {
+                return Icon(
+                  i < stars ? Icons.star : Icons.star_border,
+                  color: i < stars ? Colors.amber : Colors.grey,
+                  size: 11,
+                );
+              }),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+  
+  }
+</file>
+
+<file path="features/home/presentation/splash_screen.dart">
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:test_app/core/config/game_config.dart';
+import 'package:test_app/features/home/presentation/home_screen.dart';
+
+class SplashScreen extends StatefulWidget {
+  const SplashScreen({super.key});
+
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen> {
+  @override
+  void initState() {
+    super.initState();
+    Timer(const Duration(seconds: 2), () {
+      if (mounted) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Center(
+        child: Image.asset(
+          GameConfig.logo,
+          width: 220,
+          fit: BoxFit.contain,
+        ),
+      ),
+    );
+  }
+}
+</file>
+
+<file path="features/settings/presentation/setting_dialog.dart">
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/services/audio_service.dart';
+import '../../../core/config/game_config.dart';
+import '../../../core/services/persistence_service.dart';
+
+/// نافذة الإعدادات: صوت، موسيقى، اهتزاز.
+///
+/// ConsumerWidget عادي (لا حاجة لـ State محلي) — كل قيمة معروضة مقروءة
+/// مباشرة من AudioService/PersistenceService، وأي تغيير يعيد بناء الواجهة
+/// تلقائياً عبر Riverpod بدون setState() يدوي.
+class SettingsDialog extends ConsumerWidget {
+  const SettingsDialog({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // كلا الـ providers من نوع ChangeNotifierProvider، فأي notifyListeners()
+    // بـ AudioService أو PersistenceService يعيد بناء هالواجهة تلقائياً.
+    // final audioService = ref.watch(audioServiceProvider);
+    final audioService = ref.watch(audioServiceProvider);
+    final persistence = ref.watch(persistenceServiceProvider);
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: 340,
+            height: 240,
+            decoration: BoxDecoration(
+              image: DecorationImage(
+                image: AssetImage(GameConfig.getIconAsset('dialog.png')),
+                fit: BoxFit.fill,
+              ),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text(
+                  'SETTINGS',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 2.0,
+                    shadows: [Shadow(blurRadius: 8, color: Colors.black)],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _buildToggleButton(
+                      iconOn: 'sound_on.png',
+                      iconOff: 'sound_off.png',
+                      isActive: persistence.isSoundEnabled,
+                      onTap: () {
+                       audioService.playTap();
+                       audioService.toggleSound(!persistence.isSoundEnabled);
+                      },
+                    ),
+                    _buildToggleButton(
+                      iconOn: 'music_on.png',
+                      iconOff: 'music_off.png',
+                      isActive: persistence.isMusicEnabled,
+                      onTap: () {
+                        audioService.playTap();
+                        audioService.toggleMusic(!persistence.isMusicEnabled);
+                      },
+                    ),
+                    _buildToggleButton(
+                      iconOn: 'vibration_on.png',
+                      iconOff: 'vibration_off.png',
+                      isActive: persistence.isVibrationEnabled,
+                      onTap: () {
+                        audioService.playTap();
+                        persistence.setVibrationEnabled(!persistence.isVibrationEnabled);
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            top: -12,
+            right: -12,
+            child: GestureDetector(
+              onTap: () {
+                audioService.playTap();
+                Navigator.of(context).pop();
+              },
+              child: Image.asset(GameConfig.getIconAsset('cancel.png'), width: 44, height: 44),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToggleButton({
+    required String iconOn,
+    required String iconOff,
+    required bool isActive,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 150),
+        child: Image.asset(
+          GameConfig.getIconAsset(isActive ? iconOn : iconOff),
+          key: ValueKey<bool>(isActive),
+          width: 64,
+          height: 64,
+        ),
+      ),
+    );
+  }
+}
+</file>
+
+<file path="features/shop/domain/item_theme_model.dart">
+class ItemThemeModel {
+  final String id;
+  final String name;
+  final String bgPath;
+  final String folderName;
+  final int itemsCount; // عدد القطع المتاحة في الثيم
+
+  const ItemThemeModel({
+    required this.id,
+    required this.name,
+    required this.bgPath,
+    required this.folderName,
+    required this.itemsCount,
+  });
+
+  /// جلب مسار الصورة ديناميكياً
+  String getItemAssetPath(int index) => 'assets/$folderName/$index.png';
+}
+
+// 1. ثيم العلب الزجاجية
+const defaultTheme = ItemThemeModel(
+  id: 'cans',
+  name: 'Default Cans',
+  bgPath: 'assets/cans/bg.png',
+  folderName: 'cans',
+  itemsCount: 12,
+);
+
+// 2. ثيم الأحجار الكريمة
+const gemstonesTheme = ItemThemeModel(
+  id: 'gemstones',
+  name: 'Gemstones',
+  bgPath: 'assets/gems/bg.png',
+  folderName: 'gems',
+  itemsCount: 12,
+);
+
+// 3. ثيم الرايات/الأعلام
+const flagsTheme = ItemThemeModel(
+  id: 'flags',
+  name: 'Flags',
+  bgPath: 'assets/flags/bg.png',
+  folderName: 'flags',
+  itemsCount: 12,
+);
+
+// 4. ثيم الزجاجات/الترياقات
+const bottlesTheme = ItemThemeModel(
+  id: 'bottles',
+  name: 'Bottles',
+  bgPath: 'assets/bottles/bg.png',
+  folderName: 'bottles',
+  itemsCount: 12,
+);
+
+// قائمة الـ 4 ثيمات المتاحة
+final List<ItemThemeModel> availableThemes = [
+  defaultTheme,
+  gemstonesTheme,
+  flagsTheme,
+  bottlesTheme,
+];
+
+/// جلب الثيم بواسطة الـ id، مع رجوع آمن للثيم الافتراضي
+ItemThemeModel getThemeById(String id) {
+  for (final theme in availableThemes) {
+    if (theme.id == id) return theme;
+  }
+  return defaultTheme;
+}
+</file>
+
+<file path="features/shop/presentation/selected_theme_notifier.dart">
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/services/persistence_service.dart';
+import '../domain/item_theme_model.dart';
+
+class SelectedThemeNotifier extends Notifier<ItemThemeModel> {
+  @override
+  ItemThemeModel build() {
+    final themeId = ref.read(persistenceServiceProvider).selectedThemeId;
+    return getThemeById(themeId);
+  }
+
+  void setTheme(ItemThemeModel theme) {
+    ref.read(persistenceServiceProvider).setSelectedThemeId(theme.id);
+    state = theme;
+  }
+}
+
+final selectedThemeProvider =
+    NotifierProvider<SelectedThemeNotifier, ItemThemeModel>(
+  SelectedThemeNotifier.new,
+);
+</file>
+
+<file path="main.dart">
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'core/services/persistence_service.dart';
+import 'features/home/presentation/splash_screen.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+ 
+  if (!kIsWeb) {
+    MobileAds.instance.initialize();
+  }
+  final prefs = await SharedPreferences.getInstance();
+
+  runApp(
+    ProviderScope(
+      overrides: [
+        persistenceServiceProvider.overrideWith((ref) => PersistenceService(prefs)),
+      ],
+      child: const MyApp(),
+    ),
+  );
+  
+}
+
+
+
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Matching Puzzle',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+        useMaterial3: true,
+      ),
+      home: const SplashScreen(),
+    );
+  }
+}
+</file>
+
+</files>
