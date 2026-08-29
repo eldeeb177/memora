@@ -180,7 +180,7 @@ class _LevelSelectionScreenState extends ConsumerState<LevelSelectionScreen> {
     );
   }
 
-Widget _buildLevelCard(int levelNumber, int stars) {
+  Widget _buildLevelCard(int levelNumber, int stars) {
     return GestureDetector(
       onTap: () => _onLevelTap(levelNumber, true),
       child: Container(
@@ -219,5 +219,4 @@ Widget _buildLevelCard(int levelNumber, int stars) {
       ),
     );
   }
-  
-  }
+}

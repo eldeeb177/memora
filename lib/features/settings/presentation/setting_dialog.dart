@@ -16,7 +16,6 @@ class SettingsDialog extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // كلا الـ providers من نوع ChangeNotifierProvider، فأي notifyListeners()
     // بـ AudioService أو PersistenceService يعيد بناء هالواجهة تلقائياً.
-    // final audioService = ref.watch(audioServiceProvider);
     final audioService = ref.watch(audioServiceProvider);
     final persistence = ref.watch(persistenceServiceProvider);
 

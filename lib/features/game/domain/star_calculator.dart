@@ -41,4 +41,4 @@ int calculateStars({required int slotCount, required int movesCount}) {
       if (movesCount <= slotCount * 2) return 2;
       return 1;
   }
-} 
+}

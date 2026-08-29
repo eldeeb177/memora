@@ -26,6 +26,10 @@ class PersistenceService extends ChangeNotifier {
   static const String _keyThemeId = 'selectedThemeId';
   static const String _keyEasySlotsIndex = 'easySlotsIndex';
   static const String _keyHintsCount = 'hintsCount';
+  static const String _keyUndoCount = 'undoCount';
+
+  static const int defaultHintsCount = 5;
+  static const int defaultUndoCount = 10;
 
   // --- تقدّم اللعبة (المستوى الأعلى الذي وصل له اللاعب) ---
   //
@@ -69,17 +73,14 @@ class PersistenceService extends ChangeNotifier {
       _prefs.setInt(_keyEasySlotsIndex, index);
 
   // --- عدد التلميحات المتبقية (مستقل عن أي شاشة، يُحفظ دائماً) ---
-  static const int defaultHintsCount = 5;
-
   int get hintsCount => _prefs.getInt(_keyHintsCount) ?? defaultHintsCount;
 
   Future<void> setHintsCount(int count) async {
     await _prefs.setInt(_keyHintsCount, count);
     notifyListeners();
   }
-  static const String _keyUndoCount = 'undoCount';
-  static const int defaultUndoCount = 10;
 
+  // --- عدد مرات التراجع المتبقية ---
   int get undoCount => _prefs.getInt(_keyUndoCount) ?? defaultUndoCount;
 
   Future<void> setUndoCount(int count) async {
@@ -138,4 +139,3 @@ final persistenceServiceProvider = ChangeNotifierProvider<PersistenceService>((r
     '(عبر persistenceServiceProvider.overrideWith).',
   );
 });
-

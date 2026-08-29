@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/config/game_config.dart';
+import '../../../core/utils/time_format.dart';
 
 class WinDialog extends StatelessWidget {
   final int moves;
@@ -16,12 +17,6 @@ class WinDialog extends StatelessWidget {
     required this.onHomeTap,
     required this.onNextLevelTap,
   });
-
-  static String _formatTime(int totalSeconds) {
-    final minutes = (totalSeconds ~/ 60).toString().padLeft(2, '0');
-    final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -90,7 +85,7 @@ class WinDialog extends StatelessWidget {
                                 height: 12,
                               ),
                               Text(
-                                '  Time        ${_formatTime(elapsedSeconds!)}',
+                                '  Time        ${formatDuration(elapsedSeconds!)}',
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 18,

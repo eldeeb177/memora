@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:test_app/core/services/audio_service.dart';
 import 'package:test_app/core/services/google_ad.dart';
 import 'package:test_app/core/services/persistence_service.dart';
+import 'package:test_app/core/utils/ad_ui_helpers.dart';
+import 'package:test_app/core/utils/time_format.dart';
 import 'package:test_app/features/game/domain/lottie_overlay.dart';
 import 'package:test_app/features/game/domain/star_calculator.dart';
 import 'package:test_app/features/home/presentation/home_screen.dart';
@@ -16,6 +18,8 @@ import 'can_widget.dart';
 import '../domain/game_entities.dart';
 import 'win_dialog.dart';
 
+/// شاشة اللعب الرئيسية: تعرض الخلفية، الشريط العلوي، شبكة العلب،
+/// وصف التسلسل السري (Hint)، وتُدير نافذة الفوز عند إتمام المستوى.
 class GameScreen extends ConsumerStatefulWidget {
   const GameScreen({super.key});
 
@@ -29,7 +33,6 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 
   bool _showSecretSequence = true;
   Timer? _hideTimer;
-
   bool _isWinDialogScheduledOrShowing = false;
 
   @override
@@ -41,11 +44,34 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     });
   }
 
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    super.dispose();
+  }
+
   void _startHideTimer() {
     _hideTimer?.cancel();
     _hideTimer = Timer(_secretRevealDuration, () {
       if (mounted) setState(() => _showSecretSequence = false);
     });
+  }
+
+  void _goHome() {
+    ref.read(audioServiceProvider).playTap();
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const HomeScreen()),
+      (route) => false,
+    );
+  }
+
+  void _openSettings() {
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => const SettingsDialog(),
+    );
   }
 
   void _useUndo() {
@@ -54,36 +80,27 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 
     if (currentUndoCount > 0) {
       final didUndo = ref.read(gameProvider.notifier).undoLastMove();
-      if (didUndo) {
-        persistence.setUndoCount(currentUndoCount - 1);
-      } else {
+      if (!didUndo) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('No moves to undo!'),
             duration: Duration(seconds: 1),
           ),
         );
+        return;
       }
-    } else {
-      final adService = ref.read(adServiceProvider);
-      adService.showRewardedAd(
-        onRewardEarned: () {
-          if (mounted) {
-            ref.read(persistenceServiceProvider).setUndoCount(10);
-          }
-        },
-        onAdNotReady: () {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Ad is still loading, try again in a moment'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-          }
-        },
-      );
+      persistence.setUndoCount(currentUndoCount - 1);
+      return;
     }
+
+    ref.read(adServiceProvider).showRewardedAd(
+          onRewardEarned: () {
+            if (mounted) ref.read(persistenceServiceProvider).setUndoCount(10);
+          },
+          onAdNotReady: () {
+            if (mounted) showAdNotReadySnackBar(context);
+          },
+        );
   }
 
   void _useHint() {
@@ -94,26 +111,34 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       persistence.setHintsCount(currentHints - 1);
       setState(() => _showSecretSequence = true);
       _startHideTimer();
-    } else {
-      final adService = ref.read(adServiceProvider);
-      adService.showRewardedAd(
-        onRewardEarned: () {
-          if (mounted) {
-            ref.read(persistenceServiceProvider).setHintsCount(currentHints + 5);
-          }
-        },
-        onAdNotReady: () {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Ad is still loading, try again in a moment'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-          }
-        },
-      );
+      return;
     }
+
+    ref.read(adServiceProvider).showRewardedAd(
+          onRewardEarned: () {
+            if (mounted) {
+              ref.read(persistenceServiceProvider).setHintsCount(currentHints + 5);
+            }
+          },
+          onAdNotReady: () {
+            if (mounted) showAdNotReadySnackBar(context);
+          },
+        );
+  }
+
+  void _cycleTheme(ItemThemeModel currentTheme) {
+    ref.read(adServiceProvider).showRewardedAd(
+          onRewardEarned: () {
+            if (!mounted) return;
+            final currentIndex =
+                availableThemes.indexWhere((t) => t.id == currentTheme.id);
+            final nextIndex = (currentIndex + 1) % availableThemes.length;
+            ref.read(selectedThemeProvider.notifier).setTheme(availableThemes[nextIndex]);
+          },
+          onAdNotReady: () {
+            if (mounted) showAdNotReadySnackBar(context);
+          },
+        );
   }
 
   void _onLevelChanged() {
@@ -128,311 +153,12 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     if (!next.isLevelComplete || _isWinDialogScheduledOrShowing) return;
 
     _isWinDialogScheduledOrShowing = true;
-
     Future.delayed(_winDialogDelay, () {
-      if (mounted) _showWinDialog(context, next);
+      if (mounted) _showWinDialog(next);
     });
   }
 
-  @override
-  void dispose() {
-    _hideTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    ref.listen<GameState>(gameProvider, (previous, next) {
-      final isNewLevel =
-          previous?.currentLevel.levelNumber != next.currentLevel.levelNumber;
-      if (isNewLevel) _onLevelChanged();
-      _maybeScheduleWinDialog(next);
-    });
-
-    final gameState = ref.watch(gameProvider);
-    final gameNotifier = ref.read(gameProvider.notifier);
-    final selectedTheme = ref.watch(selectedThemeProvider);
-    final persistence = ref.watch(persistenceServiceProvider);
-
-    final String backgroundImage = selectedTheme.bgPath;
-    final rows = _splitIntoRows(gameState.playerRow);
-
-    return PopScope(
-      canPop: false, // منع الخروج الافتراضي عبر pop
-    onPopInvokedWithResult: (didPop, result) {
-      if (didPop) return;
-      
-      // تشغيل صوت الضغطة
-      ref.read(audioServiceProvider).playTap();
-
-      // العودة مباشرة للشاشة الرئيسية وتصفير الـ Stack
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
-        (route) => false,
-      );
-    },
-
-      child: Scaffold(
-        body: Stack(
-          children: [
-            Positioned.fill(
-              child: Image.asset(backgroundImage, fit: BoxFit.cover, alignment: Alignment.topCenter),
-            ),
-            SafeArea(
-              child: Stack(
-                children: [
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: _buildTopBar(context, gameState, selectedTheme, persistence.hintsCount, persistence.undoCount),
-                  ),
-                  Align(
-                    alignment: Alignment.center,
-                    child: _buildCansGrid(rows, gameState, gameNotifier),
-                  ),
-                  Positioned(
-                    bottom: 120,
-                    left: 0,
-                    right: 0,
-                    child: AnimatedOpacity(
-                      duration: const Duration(milliseconds: 250),
-                      opacity: _showSecretSequence ? 1.0 : 0.0,
-                      child: _buildReferenceRow(gameState.currentLevel.secretSequence),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  List<List<Can>> _splitIntoRows(List<Can> playerRow) {
-    if (playerRow.length <= 6) return [playerRow];
-    final mid = (playerRow.length / 2).ceil();
-    return [playerRow.sublist(0, mid), playerRow.sublist(mid)];
-  }
-
-  static String formatTime(int totalSeconds) {
-    final minutes = (totalSeconds ~/ 60).toString().padLeft(2, '0');
-    final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
-  }
-
-  Widget _buildTopBar(
-    BuildContext context,
-    GameState gameState,
-    ItemThemeModel selectedTheme,
-    int hintsCount,
-    int undoCount,
-  ) {
-    final showTimer = gameState.difficulty == Difficulty.hard;
-
-    return Column(
-      children: [
-        Container(
-          height: 70,
-          padding: const EdgeInsets.symmetric(horizontal: 12.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  GestureDetector(
-        onTap: () {
-      ref.read(audioServiceProvider).playTap();
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
-        (route) => false,
-      );
-    },
-    child: Image.asset(GameConfig.getIconAsset('home1.png'), width: 40, height: 40),
-  ),
-                  const SizedBox(width: 6),
-                  GestureDetector(
-                    onTap: () => showDialog(
-                      context: context,
-                      barrierDismissible: true,
-                      builder: (context) => const SettingsDialog(),
-                    ),
-                    child: Image.asset(GameConfig.getIconAsset('settings.png'), width: 40, height: 40),
-                  ),
-                  const SizedBox(width: 6),
-                  Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Image.asset(GameConfig.getIconAsset('lvl.png'), width: 100, height: 40),
-                      Text(
-                        gameState.difficulty == Difficulty.easy
-                            ? 'Free Play'
-                            : 'Level ${gameState.currentLevel.levelNumber}',
-                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  if (showTimer) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      formatTime(gameState.elapsedSeconds),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        shadows: [Shadow(blurRadius: 6, color: Colors.black)],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              Row(
-                children: [
-                  GestureDetector(
-                    onTap: _useUndo,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Image.asset(GameConfig.getIconAsset('undo2.png'), width: 80, height: 40),
-                        Positioned(
-                          right: 12,
-                          child: Text('$undoCount', style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  GestureDetector(
-                    onTap: _useHint,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Image.asset(GameConfig.getIconAsset('hint.png'), width: 80, height: 40),
-                        Positioned(
-                          right: 12,
-                          child: Text('$hintsCount', style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  GestureDetector(
-                    onTap: () {
-                      final adService = ref.read(adServiceProvider);
-                      adService.showRewardedAd(
-                        onRewardEarned: () {
-                          if (mounted) {
-                            final currentIndex = availableThemes.indexWhere((t) => t.id == selectedTheme.id);
-                            final nextIndex = (currentIndex + 1) % availableThemes.length;
-                            ref.read(selectedThemeProvider.notifier).setTheme(availableThemes[nextIndex]);
-                          }
-                        },
-                        onAdNotReady: () {
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Ad is still loading, try again in a moment'),
-                                duration: Duration(seconds: 2),
-                              ),
-                            );
-                          }
-                        },
-                      );
-                    },
-                    child: Image.asset(GameConfig.getIconAsset('theme.png'), width: 40, height: 40),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 60),
-        Text(
-          '${gameState.correctMatches} / ${gameState.currentLevel.slotCount}',
-          style: const TextStyle(
-            fontSize: 32,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-            shadows: [Shadow(blurRadius: 12, color: Colors.black)],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCansGrid(List<List<Can>> rows, GameState gameState, GameNotifier gameNotifier) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: rows.asMap().entries.map((entry) {
-        final rowIndex = entry.key;
-        final baseIndex = rowIndex == 0 ? 0 : rows[0].length;
-
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: entry.value.asMap().entries.map((canEntry) {
-              final index = baseIndex + canEntry.key;
-              final canWidth = GameConfig.getResponsiveCanWidth(context, entry.value.length);
-              final canHeight = GameConfig.getResponsiveCanHeight(canWidth);
-
-              final bool isCorrect =
-                  canEntry.value.color == gameState.currentLevel.secretSequence[index].color;
-
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                child: RepaintBoundary(
-                  child: GestureDetector(
-                    onTap: () {
-                      gameNotifier.selectCan(index);
-                    },
-                    child: DragTarget<int>(
-                      onAcceptWithDetails: (details) => gameNotifier.swapCans(details.data, index),
-                      builder: (context, candidateData, rejectedData) => Draggable<int>(
-                        data: index,
-                        feedback: Material(
-                          color: Colors.transparent,
-                          child: SizedBox(
-                            width: canWidth,
-                            height: canHeight,
-                            child: CanWidget(
-                              can: canEntry.value, 
-                              isDragged: true, 
-                              itemsInRow: entry.value.length,
-                              isCorrect: isCorrect,
-                            ),
-                          ),
-                        ),
-                        childWhenDragging: Opacity(
-                          opacity: 0.2,
-                          child: CanWidget(
-                            can: canEntry.value,
-                            itemsInRow: entry.value.length,
-                            isCorrect: isCorrect,
-                          ),
-                        ),
-                        child: CanWidget(
-                          can: canEntry.value,
-                          isSelected: gameState.selectedCanIndex == index,
-                          itemsInRow: entry.value.length,
-                          isCorrect: isCorrect,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  void _showWinDialog(BuildContext context, GameState state) {
+  void _showWinDialog(GameState state) {
     ref.read(audioServiceProvider).playWin();
     final stars = calculateStars(
       slotCount: state.currentLevel.slotCount,
@@ -440,9 +166,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     );
 
     ref.read(persistenceServiceProvider).saveStarsForLevel(
-      state.currentLevel.levelNumber,
-      stars,
-    );
+          state.currentLevel.levelNumber,
+          stars,
+        );
 
     showLottieOnTop(context, GameConfig.confetti);
 
@@ -471,26 +197,437 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     );
   }
 
-  Widget _buildReferenceRow(List<Can> sequence) {
-    final refRows = _splitIntoRows(sequence);
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<GameState>(gameProvider, (previous, next) {
+      final isNewLevel =
+          previous?.currentLevel.levelNumber != next.currentLevel.levelNumber;
+      if (isNewLevel) _onLevelChanged();
+      _maybeScheduleWinDialog(next);
+    });
+
+    final gameState = ref.watch(gameProvider);
+    final gameNotifier = ref.read(gameProvider.notifier);
+    final selectedTheme = ref.watch(selectedThemeProvider);
+    final persistence = ref.watch(persistenceServiceProvider);
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _goHome();
+      },
+      child: Scaffold(
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: Image.asset(
+                selectedTheme.bgPath,
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+              ),
+            ),
+            SafeArea(
+              child: Stack(
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _GameTopBar(
+                      gameState: gameState,
+                      hintsCount: persistence.hintsCount,
+                      undoCount: persistence.undoCount,
+                      onHomeTap: _goHome,
+                      onSettingsTap: _openSettings,
+                      onUndoTap: _useUndo,
+                      onHintTap: _useHint,
+                      onThemeTap: () => _cycleTheme(selectedTheme),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.center,
+                    child: _CansGrid(
+                      playerRow: gameState.playerRow,
+                      gameState: gameState,
+                      gameNotifier: gameNotifier,
+                    ),
+                  ),
+                  Positioned(
+                    bottom: GameScreenSpacing.referenceRowBottomOffset,
+                    left: 0,
+                    right: 0,
+                    child: AnimatedOpacity(
+                      duration: GameScreenSpacing.revealFadeDuration,
+                      opacity: _showSecretSequence ? 1.0 : 0.0,
+                      child: _ReferenceRow(
+                        sequence: gameState.currentLevel.secretSequence,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// ثوابت المسافات والأحجام الخاصة بتخطيط شاشة اللعب، مجمّعة في مكان
+/// واحد بدل تكرارها كأرقام سايبة (magic numbers) في كل مكان بالشاشة.
+class GameScreenSpacing {
+  const GameScreenSpacing._();
+
+  static const double topBarHeight = 70.0;
+  static const double topBarHorizontalPadding = 12.0;
+  static const double iconSpacing = 6.0;
+  static const double scoreTopSpacing = 60.0;
+  static const double referenceRowBottomOffset = 120.0;
+  static const Duration revealFadeDuration = Duration(milliseconds: 250);
+
+  static const double smallIconSize = 40.0;
+  static const double counterIconWidth = 80.0;
+  static const double counterIconHeight = 40.0;
+  static const double levelIconWidth = 100.0;
+  static const double levelIconHeight = 40.0;
+}
+
+/// يقسّم صفاً واحداً من العلب إلى صف أو صفّين، بحد أقصى 6 عناصر بالصف
+/// الواحد. مشترك بين شبكة اللعب الفعلية وصف المرجع (Hint).
+List<List<Can>> _splitIntoRows(List<Can> row) {
+  if (row.length <= 6) return [row];
+  final mid = (row.length / 2).ceil();
+  return [row.sublist(0, mid), row.sublist(mid)];
+}
+
+/// الشريط العلوي: أزرار الرئيسية/الإعدادات، رقم المستوى والمؤقت،
+/// أزرار التلميح/التراجع/تبديل الثيم، وعداد النقاط.
+class _GameTopBar extends StatelessWidget {
+  final GameState gameState;
+  final int hintsCount;
+  final int undoCount;
+  final VoidCallback onHomeTap;
+  final VoidCallback onSettingsTap;
+  final VoidCallback onUndoTap;
+  final VoidCallback onHintTap;
+  final VoidCallback onThemeTap;
+
+  const _GameTopBar({
+    required this.gameState,
+    required this.hintsCount,
+    required this.undoCount,
+    required this.onHomeTap,
+    required this.onSettingsTap,
+    required this.onUndoTap,
+    required this.onHintTap,
+    required this.onThemeTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final showTimer = gameState.difficulty == Difficulty.hard;
+
+    return Column(
+      children: [
+        SizedBox(
+          height: GameScreenSpacing.topBarHeight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: GameScreenSpacing.topBarHorizontalPadding,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    _IconButton(asset: 'home1.png', onTap: onHomeTap),
+                    const SizedBox(width: GameScreenSpacing.iconSpacing),
+                    _IconButton(asset: 'settings.png', onTap: onSettingsTap),
+                    const SizedBox(width: GameScreenSpacing.iconSpacing),
+                    _LevelLabel(gameState: gameState, showTimer: showTimer),
+                  ],
+                ),
+                Row(
+                  children: [
+                    _CounterButton(
+                      asset: 'undo2.png',
+                      count: undoCount,
+                      onTap: onUndoTap,
+                    ),
+                    const SizedBox(width: GameScreenSpacing.iconSpacing),
+                    _CounterButton(
+                      asset: 'hint.png',
+                      count: hintsCount,
+                      onTap: onHintTap,
+                    ),
+                    const SizedBox(width: GameScreenSpacing.iconSpacing),
+                    _IconButton(asset: 'theme.png', onTap: onThemeTap),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: GameScreenSpacing.scoreTopSpacing),
+        Text(
+          '${gameState.correctMatches} / ${gameState.currentLevel.slotCount}',
+          style: const TextStyle(
+            fontSize: GameConfig.scoreFontSize,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+            shadows: [Shadow(blurRadius: 12, color: Colors.black)],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// زر أيقونة بسيط بدون عدّاد (رئيسية، إعدادات، تبديل ثيم).
+class _IconButton extends StatelessWidget {
+  final String asset;
+  final VoidCallback onTap;
+
+  const _IconButton({required this.asset, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Image.asset(
+        GameConfig.getIconAsset(asset),
+        width: GameScreenSpacing.smallIconSize,
+        height: GameScreenSpacing.smallIconSize,
+      ),
+    );
+  }
+}
+
+/// زر أيقونة مع عدّاد رقمي فوقه (تلميح، تراجع).
+class _CounterButton extends StatelessWidget {
+  final String asset;
+  final int count;
+  final VoidCallback onTap;
+
+  const _CounterButton({
+    required this.asset,
+    required this.count,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Image.asset(
+            GameConfig.getIconAsset(asset),
+            width: GameScreenSpacing.counterIconWidth,
+            height: GameScreenSpacing.counterIconHeight,
+          ),
+          Positioned(
+            right: 12,
+            child: Text(
+              '$count',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// عرض رقم المستوى الحالي (أو "Free Play") مع المؤقت الاختياري.
+class _LevelLabel extends StatelessWidget {
+  final GameState gameState;
+  final bool showTimer;
+
+  const _LevelLabel({required this.gameState, required this.showTimer});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Image.asset(
+          GameConfig.getIconAsset('lvl.png'),
+          width: GameScreenSpacing.levelIconWidth,
+          height: GameScreenSpacing.levelIconHeight,
+        ),
+        Text(
+          gameState.difficulty == Difficulty.easy
+              ? 'Free Play'
+              : 'Level ${gameState.currentLevel.levelNumber}',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        if (showTimer) ...[
+          const SizedBox(width: GameScreenSpacing.iconSpacing),
+          Text(
+            formatDuration(gameState.elapsedSeconds),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              shadows: [Shadow(blurRadius: 6, color: Colors.black)],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// شبكة العلب القابلة للّمس والسحب/الإفلات لتبديل مواقعها.
+class _CansGrid extends StatelessWidget {
+  final List<Can> playerRow;
+  final GameState gameState;
+  final GameNotifier gameNotifier;
+
+  const _CansGrid({
+    required this.playerRow,
+    required this.gameState,
+    required this.gameNotifier,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _splitIntoRows(playerRow);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (rowIndex, rowItems) in rows.indexed)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12.0),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (final (itemIndex, can) in rowItems.indexed)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                    child: _DraggableCan(
+                      can: can,
+                      index: (rowIndex == 0 ? 0 : rows[0].length) + itemIndex,
+                      itemsInRow: rowItems.length,
+                      gameState: gameState,
+                      gameNotifier: gameNotifier,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// عنصر واحد قابل للسحب والإفلات ضمن شبكة اللعب: يدعم اللمس للاختيار
+/// والسحب للتبديل المباشر مع أي عنصر آخر.
+class _DraggableCan extends StatelessWidget {
+  final Can can;
+  final int index;
+  final int itemsInRow;
+  final GameState gameState;
+  final GameNotifier gameNotifier;
+
+  const _DraggableCan({
+    required this.can,
+    required this.index,
+    required this.itemsInRow,
+    required this.gameState,
+    required this.gameNotifier,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final canWidth = GameConfig.getResponsiveCanWidth(context, itemsInRow);
+    final canHeight = GameConfig.getResponsiveCanHeight(canWidth);
+    final isCorrect =
+        can.color == gameState.currentLevel.secretSequence[index].color;
+
+    return RepaintBoundary(
+      child: GestureDetector(
+        onTap: () => gameNotifier.selectCan(index),
+        child: DragTarget<int>(
+          onAcceptWithDetails: (details) =>
+              gameNotifier.swapCans(details.data, index),
+          builder: (context, candidateData, rejectedData) => Draggable<int>(
+            data: index,
+            feedback: Material(
+              color: Colors.transparent,
+              child: SizedBox(
+                width: canWidth,
+                height: canHeight,
+                child: CanWidget(
+                  can: can,
+                  isDragged: true,
+                  itemsInRow: itemsInRow,
+                  isCorrect: isCorrect,
+                ),
+              ),
+            ),
+            childWhenDragging: Opacity(
+              opacity: 0.2,
+              child: CanWidget(
+                can: can,
+                itemsInRow: itemsInRow,
+                isCorrect: isCorrect,
+              ),
+            ),
+            child: CanWidget(
+              can: can,
+              isSelected: gameState.selectedCanIndex == index,
+              itemsInRow: itemsInRow,
+              isCorrect: isCorrect,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// صف مرجعي صغير يعرض التسلسل السري كتلميح مؤقت أعلى الشاشة.
+class _ReferenceRow extends StatelessWidget {
+  final List<Can> sequence;
+
+  const _ReferenceRow({required this.sequence});
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _splitIntoRows(sequence);
 
     return RepaintBoundary(
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        children: refRows.map((row) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2.0),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: row.map((can) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2.0),
-                  child: CanWidget(can: can, isSmall: true),
-                );
-              }).toList(),
+        children: [
+          for (final row in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (final can in row)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2.0),
+                      child: CanWidget(can: can, isSmall: true),
+                    ),
+                ],
+              ),
             ),
-          );
-        }).toList(),
+        ],
       ),
     );
   }
