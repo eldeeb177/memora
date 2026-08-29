@@ -1,23 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:test_app/core/services/audio_service.dart';
+import 'package:test_app/core/services/audio_settings_provider.dart';
 import '../../../core/config/game_config.dart';
 import '../../../core/services/persistence_service.dart';
 
 /// نافذة الإعدادات: صوت، موسيقى، اهتزاز.
-///
-/// ConsumerWidget عادي (لا حاجة لـ State محلي) — كل قيمة معروضة مقروءة
-/// مباشرة من AudioService/PersistenceService، وأي تغيير يعيد بناء الواجهة
-/// تلقائياً عبر Riverpod بدون setState() يدوي.
-class SettingsDialog extends ConsumerWidget {
+class SettingsDialog extends ConsumerStatefulWidget {
   const SettingsDialog({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // كلا الـ providers من نوع ChangeNotifierProvider، فأي notifyListeners()
-    // بـ AudioService أو PersistenceService يعيد بناء هالواجهة تلقائياً.
-    final audioService = ref.watch(audioServiceProvider);
-    final persistence = ref.watch(persistenceServiceProvider);
+  ConsumerState<SettingsDialog> createState() => _SettingsDialogState();
+}
+
+class _SettingsDialogState extends ConsumerState<SettingsDialog> {
+  @override
+  Widget build(BuildContext context) {
+    final audioService = ref.read(audioServiceProvider);
+    final persistence = ref.read(persistenceServiceProvider);
+    final audioSettings = ref.watch(audioSettingsProvider);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -52,31 +53,42 @@ class SettingsDialog extends ConsumerWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
+                    // زر المؤثرات الصوتية (SFX)
                     _buildToggleButton(
                       iconOn: 'sound_on.png',
                       iconOff: 'sound_off.png',
-                      isActive: persistence.isSoundEnabled,
+                      isActive: audioSettings.isSoundEnabled,
                       onTap: () {
-                       audioService.playTap();
-                       audioService.toggleSound(!persistence.isSoundEnabled);
+                        audioService.playTap();
+                        ref
+                            .read(audioSettingsProvider.notifier)
+                            .toggleSound(!audioSettings.isSoundEnabled);
                       },
                     ),
+                    // زر الموسيقى الخلفية (BGM)
                     _buildToggleButton(
                       iconOn: 'music_on.png',
                       iconOff: 'music_off.png',
-                      isActive: persistence.isMusicEnabled,
+                      isActive: audioSettings.isMusicEnabled,
                       onTap: () {
                         audioService.playTap();
-                        audioService.toggleMusic(!persistence.isMusicEnabled);
+                        final newValue = !audioSettings.isMusicEnabled;
+                        ref
+                            .read(audioSettingsProvider.notifier)
+                            .toggleMusic(newValue);
+                        audioService.toggleMusic(newValue);
                       },
                     ),
+                    // زر الاهتزاز
                     _buildToggleButton(
                       iconOn: 'vibration_on.png',
                       iconOff: 'vibration_off.png',
                       isActive: persistence.isVibrationEnabled,
-                      onTap: () {
+                      onTap: () async {
                         audioService.playTap();
-                        persistence.setVibrationEnabled(!persistence.isVibrationEnabled);
+                        await persistence.setVibrationEnabled(
+                            !persistence.isVibrationEnabled);
+                        if (mounted) setState(() {});
                       },
                     ),
                   ],
@@ -92,7 +104,8 @@ class SettingsDialog extends ConsumerWidget {
                 audioService.playTap();
                 Navigator.of(context).pop();
               },
-              child: Image.asset(GameConfig.getIconAsset('cancel.png'), width: 44, height: 44),
+              child: Image.asset(GameConfig.getIconAsset('cancel.png'),
+                  width: 44, height: 44),
             ),
           ),
         ],

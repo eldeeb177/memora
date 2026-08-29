@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:test_app/core/config/game_config.dart';
+import 'package:test_app/core/services/audio_settings_provider.dart';
 import 'package:test_app/core/services/persistence_service.dart';
 
 /// نظام صوت مبسّط ومخصص لهدف واحد فقط:
@@ -20,6 +21,7 @@ import 'package:test_app/core/services/persistence_service.dart';
 /// كده مجرد seek(0) + play() فوري بدون أي setAsset() متكرر كان بيسبب
 /// تأخير محسوس (خصوصاً بالنقرات المتتالية السريعة).
 class AudioService with WidgetsBindingObserver {
+
   final Ref _ref;
   final Random _random = Random();
 
@@ -49,8 +51,7 @@ class AudioService with WidgetsBindingObserver {
         state == AppLifecycleState.detached) {
       _bgmPlayer.pause();
     } else if (state == AppLifecycleState.resumed) {
-      final isMusicEnabled =
-          _ref.read(persistenceServiceProvider).isMusicEnabled;
+      final isMusicEnabled = _ref.read(audioSettingsProvider).isMusicEnabled;
       if (isMusicEnabled) {
         _bgmPlayer.play();
       }
@@ -98,8 +99,7 @@ class AudioService with WidgetsBindingObserver {
   Future<void> startMusic() async {
     if (!_isInitialized) return;
 
-    final isMusicEnabled =
-        _ref.read(persistenceServiceProvider).isMusicEnabled;
+    final isMusicEnabled = _ref.read(audioSettingsProvider).isMusicEnabled;
     if (!isMusicEnabled) return;
 
     try {
@@ -144,8 +144,7 @@ class AudioService with WidgetsBindingObserver {
   ) {
     if (!_isInitialized || soundList.isEmpty) return;
 
-    final isSoundEnabled =
-        _ref.read(persistenceServiceProvider).isSoundEnabled;
+    final isSoundEnabled = _ref.read(audioSettingsProvider).isSoundEnabled;
     if (!isSoundEnabled) return;
 
     int nextIndex;

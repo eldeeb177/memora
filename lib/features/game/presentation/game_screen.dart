@@ -30,10 +30,15 @@ class GameScreen extends ConsumerStatefulWidget {
 class _GameScreenState extends ConsumerState<GameScreen> {
   static const _secretRevealDuration = Duration(seconds: 3);
   static const _winDialogDelay = Duration(milliseconds: 50);
-
+  OverlayEntry? _lottieOverlay;
   bool _showSecretSequence = true;
   Timer? _hideTimer;
   bool _isWinDialogScheduledOrShowing = false;
+
+  void _cleanLottieOverlay() {
+    removeLottieOverlay(_lottieOverlay);
+    _lottieOverlay = null;
+  }
 
   @override
   void initState() {
@@ -47,6 +52,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _cleanLottieOverlay();
     super.dispose();
   }
 
@@ -170,25 +176,30 @@ class _GameScreenState extends ConsumerState<GameScreen> {
           stars,
         );
 
-    showLottieOnTop(context, GameConfig.confetti);
+    // إلغاء الاستدعاء المباشر الذي كان موجووداً هنا لتجنب التكرار
+    _cleanLottieOverlay();
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
+        // الإبقاء على addPostFrameCallback وتكليفه بحفظ المرجع
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          showLottieOnTop(dialogContext, GameConfig.confetti);
+          _lottieOverlay = showLottieOnTop(context, GameConfig.confetti);
         });
+
         return WinDialog(
           moves: state.movesCount,
           stars: stars,
           elapsedSeconds:
               state.difficulty == Difficulty.hard ? state.elapsedSeconds : null,
           onHomeTap: () {
+            _cleanLottieOverlay(); // إزالة الانيميشن عند الضغط على الرئيسية
             Navigator.pop(dialogContext);
             Navigator.pop(context);
           },
           onNextLevelTap: () {
+            _cleanLottieOverlay(); // إزالة الانيميشن عند الانتقال للمستوى التالي
             Navigator.pop(dialogContext);
             ref.read(gameProvider.notifier).nextLevel();
           },
@@ -290,7 +301,7 @@ class GameScreenSpacing {
   static const double smallIconSize = 40.0;
   static const double counterIconWidth = 80.0;
   static const double counterIconHeight = 40.0;
-  static const double levelIconWidth = 100.0;
+  static const double levelIconWidth = 110.0;
   static const double levelIconHeight = 40.0;
 }
 
@@ -446,7 +457,7 @@ class _CounterButton extends StatelessWidget {
   }
 }
 
-/// عرض رقم المستوى الحالي (أو "Free Play") مع المؤقت الاختياري.
+/// عرض رقم المستوى الحالي (أو "FREE TO PLAY") داخل أيقونة lvl.png مع المؤقت الاختياري.
 class _LevelLabel extends StatelessWidget {
   final GameState gameState;
   final bool showTimer;
@@ -457,20 +468,26 @@ class _LevelLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Image.asset(
-          GameConfig.getIconAsset('lvl.png'),
-          width: GameScreenSpacing.levelIconWidth,
-          height: GameScreenSpacing.levelIconHeight,
-        ),
-        Text(
-          gameState.difficulty == Difficulty.easy
-              ? 'Free Play'
-              : 'Level ${gameState.currentLevel.levelNumber}',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-          ),
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            Image.asset(
+              GameConfig.getIconAsset('lvl.png'),
+              width: GameScreenSpacing.levelIconWidth,
+              height: GameScreenSpacing.levelIconHeight,
+            ),
+            Text(
+              gameState.difficulty == Difficulty.easy
+                  ? 'FREE TO PLAY'
+                  : 'Level ${gameState.currentLevel.levelNumber}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                shadows: [Shadow(blurRadius: 4, color: Colors.black)],
+              ),
+            ),
+          ],
         ),
         if (showTimer) ...[
           const SizedBox(width: GameScreenSpacing.iconSpacing),
@@ -488,7 +505,6 @@ class _LevelLabel extends StatelessWidget {
     );
   }
 }
-
 /// شبكة العلب القابلة للّمس والسحب/الإفلات لتبديل مواقعها.
 class _CansGrid extends StatelessWidget {
   final List<Can> playerRow;

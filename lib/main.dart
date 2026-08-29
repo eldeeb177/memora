@@ -17,7 +17,7 @@ void main() async {
   runApp(
     ProviderScope(
       overrides: [
-        persistenceServiceProvider.overrideWith((ref) => PersistenceService(prefs)),
+        persistenceServiceProvider.overrideWithValue(PersistenceService(prefs)),
       ],
       child: const MyApp(),
     ),

@@ -45,6 +45,7 @@ core/
     game_config.dart
   services/
     audio_service.dart
+    audio_settings_provider.dart
     google_ad.dart
     persistence_service.dart
   utils/
@@ -153,6 +154,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:test_app/core/config/game_config.dart';
+import 'package:test_app/core/services/audio_settings_provider.dart';
 import 'package:test_app/core/services/persistence_service.dart';
 
 /// نظام صوت مبسّط ومخصص لهدف واحد فقط:
@@ -169,6 +171,7 @@ import 'package:test_app/core/services/persistence_service.dart';
 /// كده مجرد seek(0) + play() فوري بدون أي setAsset() متكرر كان بيسبب
 /// تأخير محسوس (خصوصاً بالنقرات المتتالية السريعة).
 class AudioService with WidgetsBindingObserver {
+
   final Ref _ref;
   final Random _random = Random();
 
@@ -198,8 +201,7 @@ class AudioService with WidgetsBindingObserver {
         state == AppLifecycleState.detached) {
       _bgmPlayer.pause();
     } else if (state == AppLifecycleState.resumed) {
-      final isMusicEnabled =
-          _ref.read(persistenceServiceProvider).isMusicEnabled;
+      final isMusicEnabled = _ref.read(audioSettingsProvider).isMusicEnabled;
       if (isMusicEnabled) {
         _bgmPlayer.play();
       }
@@ -247,8 +249,7 @@ class AudioService with WidgetsBindingObserver {
   Future<void> startMusic() async {
     if (!_isInitialized) return;
 
-    final isMusicEnabled =
-        _ref.read(persistenceServiceProvider).isMusicEnabled;
+    final isMusicEnabled = _ref.read(audioSettingsProvider).isMusicEnabled;
     if (!isMusicEnabled) return;
 
     try {
@@ -293,8 +294,7 @@ class AudioService with WidgetsBindingObserver {
   ) {
     if (!_isInitialized || soundList.isEmpty) return;
 
-    final isSoundEnabled =
-        _ref.read(persistenceServiceProvider).isSoundEnabled;
+    final isSoundEnabled = _ref.read(audioSettingsProvider).isSoundEnabled;
     if (!isSoundEnabled) return;
 
     int nextIndex;
@@ -358,6 +358,53 @@ final audioServiceProvider = Provider<AudioService>((ref) {
   ref.onDispose(() => service.dispose());
   return service;
 });
+</file>
+
+<file path="core/services/audio_settings_provider.dart">
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/services/persistence_service.dart'; // قم بتعديل المسار حسب مشروعك
+
+class AudioSettingsState {
+  final bool isSoundEnabled;
+  final bool isMusicEnabled;
+
+  const AudioSettingsState({
+    required this.isSoundEnabled,
+    required this.isMusicEnabled,
+  });
+
+  AudioSettingsState copyWith({bool? isSoundEnabled, bool? isMusicEnabled}) {
+    return AudioSettingsState(
+      isSoundEnabled: isSoundEnabled ?? this.isSoundEnabled,
+      isMusicEnabled: isMusicEnabled ?? this.isMusicEnabled,
+    );
+  }
+}
+
+class AudioSettingsNotifier extends Notifier<AudioSettingsState> {
+  @override
+  AudioSettingsState build() {
+    final persistence = ref.read(persistenceServiceProvider);
+    return AudioSettingsState(
+      isSoundEnabled: persistence.isSoundEnabled,
+      isMusicEnabled: persistence.isMusicEnabled,
+    );
+  }
+
+  void toggleSound(bool enabled) {
+    ref.read(persistenceServiceProvider).setSoundEnabled(enabled);
+    state = state.copyWith(isSoundEnabled: enabled);
+  }
+
+  void toggleMusic(bool enabled) {
+    ref.read(persistenceServiceProvider).setMusicEnabled(enabled);
+    state = state.copyWith(isMusicEnabled: enabled);
+  }
+}
+
+final audioSettingsProvider = NotifierProvider<AudioSettingsNotifier, AudioSettingsState>(
+  AudioSettingsNotifier.new,
+);
 </file>
 
 <file path="core/services/google_ad.dart">
@@ -482,129 +529,153 @@ final adServiceProvider = Provider<AdService>((ref) => AdService());
 </file>
 
 <file path="core/services/persistence_service.dart">
-import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/legacy.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:test_app/features/game/domain/game_entities.dart';
 
-/// المصدر الوحيد للحقيقة (Single Source of Truth) لكل الإعدادات المحفوظة.
-///
-/// أي قيمة محفوظة بالتطبيق (صوت، موسيقى، اهتزاز، ثيم، تقدّم اللعبة) تُقرأ
-/// وتُكتب من هون فقط. لا يوجد أي كلاس آخر يحتفظ بنسخته الخاصة من هذه القيم.
-///
-/// ChangeNotifier بسيط عشان أي واجهة تستمع لتغييرات القيم القابلة للتبديل
-/// (صوت، موسيقى، اهتزاز، تلميحات...) تتحدث تلقائياً بدون setState() يدوي.
-///
-/// مهم: أي setter بيغيّر قيمة ممكن تُعرض بواجهة (زي أيقونة مفعّلة/معطّلة)
-/// لازم يستدعي notifyListeners() وإلا الواجهة ما بتتحدث إلا لو انبنت من
-/// جديد (مثال: فتح/إغلاق نافذة الإعدادات).
-class PersistenceService extends ChangeNotifier {
+/// ثوابت مفاتيح التخزين لمنع الأخطاء النصية (Typos)
+class StorageKeys {
+  const StorageKeys._();
+
+  static const String highestLevel = 'highestUnlockedLevel';
+  static const String soundEnabled = 'isSoundEnabled';
+  static const String musicEnabled = 'isMusicEnabled';
+  static const String vibrationEnabled = 'isVibrationEnabled';
+  static const String themeId = 'selectedThemeId';
+  static const String easySlotsIndex = 'easySlotsIndex';
+  static const String hintsCount = 'hintsCount';
+  static const String undoCount = 'undoCount';
+
+  static const String levelStarsPrefix = 'level_stars_';
+  static const String levelSlotsPrefix = 'level_slots_';
+  static const String levelDifficultyPrefix = 'level_diff_';
+}
+
+/// المصدر الوحيد للبيانات التخزينية المباشرة (Pure Data Layer).
+/// 
+/// تم فصل إدارة الحالة عن التخزين وإلغاء ChangeNotifier والاعتماد على Riverpod عادي.
+class PersistenceService {
   final SharedPreferences _prefs;
 
   PersistenceService(this._prefs);
 
-  static const String _keyHighestLevel = 'highestUnlockedLevel';
-  static const String _keySoundEnabled = 'isSoundEnabled';
-  static const String _keyMusicEnabled = 'isMusicEnabled';
-  static const String _keyVibrationEnabled = 'isVibrationEnabled';
-  static const String _keyThemeId = 'selectedThemeId';
-  static const String _keyEasySlotsIndex = 'easySlotsIndex';
-  static const String _keyHintsCount = 'hintsCount';
-  static const String _keyUndoCount = 'undoCount';
-
   static const int defaultHintsCount = 5;
   static const int defaultUndoCount = 10;
 
-  // --- تقدّم اللعبة (المستوى الأعلى الذي وصل له اللاعب) ---
-  //
-  // يُستخدم هذا الرقم لتحديد من أي مستوى يبدأ اللاعب عند اختيار الصعوبة
-  // "متوسط" أو "صعب" من شاشة البداية (استكمال التقدّم بدل البدء من 1 كل
-  // مرة). وضع "سهل" مستقل تماماً (Free Play بدون مستويات).
-  int get highestUnlockedLevel => _prefs.getInt(_keyHighestLevel) ?? 1;
+  // --- دوال عامة (Generic Helpers) لتمرير وقراءة القيم بسهولة ---
+
+  T _getValue<T>(String key, T defaultValue) {
+    if (T == bool) {
+      return (_prefs.getBool(key) ?? defaultValue) as T;
+    } else if (T == int) {
+      return (_prefs.getInt(key) ?? defaultValue) as T;
+    } else if (T == String) {
+      return (_prefs.getString(key) ?? defaultValue) as T;
+    }
+    return defaultValue;
+  }
+
+  Future<bool> _setValue<T>(String key, T value) async {
+    if (value is bool) {
+      return await _prefs.setBool(key, value);
+    } else if (value is int) {
+      return await _prefs.setInt(key, value);
+    } else if (value is String) {
+      return await _prefs.setString(key, value);
+    }
+    return false;
+  }
+
+  // --- تقدّم اللعبة والمستويات ---
+
+  int get highestUnlockedLevel =>
+      _getValue<int>(StorageKeys.highestLevel, 1);
+
   int getUnlockedLevel() => highestUnlockedLevel;
-  Future<void> setHighestUnlockedLevel(int level) =>
-      _prefs.setInt(_keyHighestLevel, level);
 
-  // --- الصوت ---
-  bool get isSoundEnabled => _prefs.getBool(_keySoundEnabled) ?? true;
-  Future<void> setSoundEnabled(bool enabled) async {
-    await _prefs.setBool(_keySoundEnabled, enabled);
-    notifyListeners();
-  }
+  Future<bool> setHighestUnlockedLevel(int level) =>
+      _setValue<int>(StorageKeys.highestLevel, level);
 
-  // --- الموسيقى ---
-  bool get isMusicEnabled => _prefs.getBool(_keyMusicEnabled) ?? true;
-  Future<void> setMusicEnabled(bool enabled) async {
-    await _prefs.setBool(_keyMusicEnabled, enabled);
-    notifyListeners();
-  }
+  // --- إعدادات الصوت، الموسيقى، والاهتزاز ---
 
-  // --- الاهتزاز ---
-  bool get isVibrationEnabled => _prefs.getBool(_keyVibrationEnabled) ?? true;
-  Future<void> setVibrationEnabled(bool enabled) async {
-    await _prefs.setBool(_keyVibrationEnabled, enabled);
-    notifyListeners();
-  }
+  bool get isSoundEnabled =>
+      _getValue<bool>(StorageKeys.soundEnabled, true);
 
-  // --- الثيم المختار ---
-  String get selectedThemeId => _prefs.getString(_keyThemeId) ?? 'cans';
-  Future<void> setSelectedThemeId(String themeId) =>
-      _prefs.setString(_keyThemeId, themeId);
+  Future<bool> setSoundEnabled(bool enabled) =>
+      _setValue<bool>(StorageKeys.soundEnabled, enabled);
 
-  // --- عدد القطع المحفوظ لوضع "سهل" بشاشة البداية ---
-  int get easySlotsIndex => _prefs.getInt(_keyEasySlotsIndex) ?? 1;
-  Future<void> setEasySlotsIndex(int index) =>
-      _prefs.setInt(_keyEasySlotsIndex, index);
+  bool get isMusicEnabled =>
+      _getValue<bool>(StorageKeys.musicEnabled, true);
 
-  // --- عدد التلميحات المتبقية (مستقل عن أي شاشة، يُحفظ دائماً) ---
-  int get hintsCount => _prefs.getInt(_keyHintsCount) ?? defaultHintsCount;
+  Future<bool> setMusicEnabled(bool enabled) =>
+      _setValue<bool>(StorageKeys.musicEnabled, enabled);
 
-  Future<void> setHintsCount(int count) async {
-    await _prefs.setInt(_keyHintsCount, count);
-    notifyListeners();
-  }
+  bool get isVibrationEnabled =>
+      _getValue<bool>(StorageKeys.vibrationEnabled, true);
 
-  // --- عدد مرات التراجع المتبقية ---
-  int get undoCount => _prefs.getInt(_keyUndoCount) ?? defaultUndoCount;
+  Future<bool> setVibrationEnabled(bool enabled) =>
+      _setValue<bool>(StorageKeys.vibrationEnabled, enabled);
 
-  Future<void> setUndoCount(int count) async {
-    await _prefs.setInt(_keyUndoCount, count);
-    notifyListeners();
-  }
+  // --- الثيمات وتوليد الصعوبة ---
 
-  static const String _keyLevelStarsPrefix = 'level_stars_';
+  String get selectedThemeId =>
+      _getValue<String>(StorageKeys.themeId, 'cans');
 
-  /// جلب النجوم للمرحلة
+  Future<bool> setSelectedThemeId(String themeId) =>
+      _setValue<String>(StorageKeys.themeId, themeId);
+
+  int get easySlotsIndex =>
+      _getValue<int>(StorageKeys.easySlotsIndex, 1);
+
+  Future<bool> setEasySlotsIndex(int index) =>
+      _setValue<int>(StorageKeys.easySlotsIndex, index);
+
+  // --- التلميحات والتراجعات ---
+
+  int get hintsCount =>
+      _getValue<int>(StorageKeys.hintsCount, defaultHintsCount);
+
+  Future<bool> setHintsCount(int count) =>
+      _setValue<int>(StorageKeys.hintsCount, count);
+
+  int get undoCount =>
+      _getValue<int>(StorageKeys.undoCount, defaultUndoCount);
+
+  Future<bool> setUndoCount(int count) =>
+      _setValue<int>(StorageKeys.undoCount, count);
+
+  // --- تقدم النجوم والمراحل ---
+
   int getStarsForLevel(int levelNumber) {
-    return _prefs.getInt('$_keyLevelStarsPrefix$levelNumber') ?? 0;
+    return _getValue<int>('${StorageKeys.levelStarsPrefix}$levelNumber', 0);
   }
 
-  /// حفظ النجوم (يحفظ القيمة الأعلى فقط)
   Future<void> saveStarsForLevel(int levelNumber, int stars) async {
     final currentStars = getStarsForLevel(levelNumber);
     if (stars > currentStars) {
-      await _prefs.setInt('$_keyLevelStarsPrefix$levelNumber', stars);
-      notifyListeners();
+      await _setValue<int>('${StorageKeys.levelStarsPrefix}$levelNumber', stars);
     }
   }
 
-  static const String _keyLevelSlotsPrefix = 'level_slots_';
-  static const String _keyLevelDifficultyPrefix = 'level_diff_';
-
-  /// حفظ بيانات المستوى (عدد العلب والصعوبة)
-  Future<void> saveLevelConfig(int levelNumber, int slotCount, String difficulty) async {
-    await _prefs.setInt('$_keyLevelSlotsPrefix$levelNumber', slotCount);
-    await _prefs.setString('$_keyLevelDifficultyPrefix$levelNumber', difficulty);
+  Future<void> saveLevelConfig(
+      int levelNumber, int slotCount, String difficulty) async {
+    await _setValue<int>('${StorageKeys.levelSlotsPrefix}$levelNumber', slotCount);
+    await _setValue<String>(
+        '${StorageKeys.levelDifficultyPrefix}$levelNumber', difficulty);
   }
 
-  /// جلب عدد العلب المخصص للمستوى
   int getSlotsForLevel(int levelNumber) {
-    return _prefs.getInt('$_keyLevelSlotsPrefix$levelNumber') ?? ((4 + (levelNumber % 8)).clamp(4, 12));
+    return _getValue<int>(
+      '${StorageKeys.levelSlotsPrefix}$levelNumber',
+      (4 + (levelNumber % 8)).clamp(4, 12),
+    );
   }
 
-  /// جلب صعوبة المستوى (افتراضي medium)
   Difficulty getDifficultyForLevel(int levelNumber) {
-    final diffStr = _prefs.getString('$_keyLevelDifficultyPrefix$levelNumber');
+    final diffStr = _getValue<String?>(
+      '${StorageKeys.levelDifficultyPrefix}$levelNumber',
+      null,
+    );
     if (diffStr == null) return Difficulty.medium;
     return Difficulty.values.firstWhere(
       (e) => e.name == diffStr,
@@ -613,14 +684,10 @@ class PersistenceService extends ChangeNotifier {
   }
 }
 
-/// يُهيَّأ إجبارياً بـ main() قبل تشغيل التطبيق عبر overrideWith.
-///
-/// ChangeNotifierProvider عشان أي واجهة تراقب قيمة قابلة للتبديل (زي
-/// الصوت/الموسيقى/الاهتزاز/التلميحات) تتحدث تلقائياً بدون setState() يدوي.
-final persistenceServiceProvider = ChangeNotifierProvider<PersistenceService>((ref) {
+/// Provider جديد وسريع ممتد من `Provider` العادي بدل `ChangeNotifierProvider` المهجور
+final persistenceServiceProvider = Provider<PersistenceService>((ref) {
   throw UnimplementedError(
-    'PersistenceService لازم يتم تهيئته بـ main() قبل تشغيل التطبيق '
-    '(عبر persistenceServiceProvider.overrideWith).',
+    'PersistenceService يجب تهيئته في main.dart عبر overrideWithValue',
   );
 });
 </file>
@@ -764,15 +831,15 @@ class GameState {
 import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
 
-void showLottieOnTop(BuildContext context, String assetPath) {
-  // استخدام rootNavigator لتضمين التأثير في الشاشة العلوية المطلقة
+/// يُنشئ OverlayEntry لعرض انيميشن Lottie ويُرجع المرجع لتنظيفه يدويًا عند الحاجة.
+OverlayEntry? showLottieOnTop(BuildContext context, String assetPath) {
   final overlay = Navigator.of(context, rootNavigator: true).overlay;
-  if (overlay == null) return;
+  if (overlay == null) return null;
 
-  late OverlayEntry entry;
+  OverlayEntry? entry;
   entry = OverlayEntry(
     builder: (context) => Positioned.fill(
-      child: IgnorePointer( // لمنع حجب اللمسات عن الـ Dialog
+      child: IgnorePointer(
         child: Material(
           color: Colors.transparent,
           child: Center(
@@ -780,10 +847,10 @@ void showLottieOnTop(BuildContext context, String assetPath) {
               assetPath,
               repeat: false,
               onLoaded: (composition) {
-                // إزالة التأثير تلقائياً بعد انتهاء مدة الانيميشن
                 Future.delayed(composition.duration, () {
-                  if (entry.mounted) {
-                    entry.remove();
+                  if (entry != null && entry!.mounted) {
+                    entry!.remove();
+                    entry = null;
                   }
                 });
               },
@@ -794,7 +861,15 @@ void showLottieOnTop(BuildContext context, String assetPath) {
     ),
   );
 
-  overlay.insert(entry);
+  overlay.insert(entry!);
+  return entry;
+}
+
+/// دالة مساعدة لإزالة الـ OverlayEntry بشكل آمن ومنع تسريب الذاكرة
+void removeLottieOverlay(OverlayEntry? entry) {
+  if (entry != null && entry.mounted) {
+    entry.remove();
+  }
 }
 </file>
 
@@ -1263,10 +1338,15 @@ class GameScreen extends ConsumerStatefulWidget {
 class _GameScreenState extends ConsumerState<GameScreen> {
   static const _secretRevealDuration = Duration(seconds: 3);
   static const _winDialogDelay = Duration(milliseconds: 50);
-
+  OverlayEntry? _lottieOverlay;
   bool _showSecretSequence = true;
   Timer? _hideTimer;
   bool _isWinDialogScheduledOrShowing = false;
+
+  void _cleanLottieOverlay() {
+    removeLottieOverlay(_lottieOverlay);
+    _lottieOverlay = null;
+  }
 
   @override
   void initState() {
@@ -1280,6 +1360,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _cleanLottieOverlay();
     super.dispose();
   }
 
@@ -1403,25 +1484,30 @@ class _GameScreenState extends ConsumerState<GameScreen> {
           stars,
         );
 
-    showLottieOnTop(context, GameConfig.confetti);
+    // إلغاء الاستدعاء المباشر الذي كان موجووداً هنا لتجنب التكرار
+    _cleanLottieOverlay();
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
+        // الإبقاء على addPostFrameCallback وتكليفه بحفظ المرجع
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          showLottieOnTop(dialogContext, GameConfig.confetti);
+          _lottieOverlay = showLottieOnTop(context, GameConfig.confetti);
         });
+
         return WinDialog(
           moves: state.movesCount,
           stars: stars,
           elapsedSeconds:
               state.difficulty == Difficulty.hard ? state.elapsedSeconds : null,
           onHomeTap: () {
+            _cleanLottieOverlay(); // إزالة الانيميشن عند الضغط على الرئيسية
             Navigator.pop(dialogContext);
             Navigator.pop(context);
           },
           onNextLevelTap: () {
+            _cleanLottieOverlay(); // إزالة الانيميشن عند الانتقال للمستوى التالي
             Navigator.pop(dialogContext);
             ref.read(gameProvider.notifier).nextLevel();
           },
@@ -1523,7 +1609,7 @@ class GameScreenSpacing {
   static const double smallIconSize = 40.0;
   static const double counterIconWidth = 80.0;
   static const double counterIconHeight = 40.0;
-  static const double levelIconWidth = 100.0;
+  static const double levelIconWidth = 110.0;
   static const double levelIconHeight = 40.0;
 }
 
@@ -1679,7 +1765,7 @@ class _CounterButton extends StatelessWidget {
   }
 }
 
-/// عرض رقم المستوى الحالي (أو "Free Play") مع المؤقت الاختياري.
+/// عرض رقم المستوى الحالي (أو "FREE TO PLAY") داخل أيقونة lvl.png مع المؤقت الاختياري.
 class _LevelLabel extends StatelessWidget {
   final GameState gameState;
   final bool showTimer;
@@ -1690,20 +1776,26 @@ class _LevelLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Image.asset(
-          GameConfig.getIconAsset('lvl.png'),
-          width: GameScreenSpacing.levelIconWidth,
-          height: GameScreenSpacing.levelIconHeight,
-        ),
-        Text(
-          gameState.difficulty == Difficulty.easy
-              ? 'Free Play'
-              : 'Level ${gameState.currentLevel.levelNumber}',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-          ),
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            Image.asset(
+              GameConfig.getIconAsset('lvl.png'),
+              width: GameScreenSpacing.levelIconWidth,
+              height: GameScreenSpacing.levelIconHeight,
+            ),
+            Text(
+              gameState.difficulty == Difficulty.easy
+                  ? 'FREE TO PLAY'
+                  : 'Level ${gameState.currentLevel.levelNumber}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                shadows: [Shadow(blurRadius: 4, color: Colors.black)],
+              ),
+            ),
+          ],
         ),
         if (showTimer) ...[
           const SizedBox(width: GameScreenSpacing.iconSpacing),
@@ -1721,7 +1813,6 @@ class _LevelLabel extends StatelessWidget {
     );
   }
 }
-
 /// شبكة العلب القابلة للّمس والسحب/الإفلات لتبديل مواقعها.
 class _CansGrid extends StatelessWidget {
   final List<Can> playerRow;
@@ -2463,23 +2554,24 @@ class _SplashScreenState extends State<SplashScreen> {
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:test_app/core/services/audio_service.dart';
+import 'package:test_app/core/services/audio_settings_provider.dart';
 import '../../../core/config/game_config.dart';
 import '../../../core/services/persistence_service.dart';
 
 /// نافذة الإعدادات: صوت، موسيقى، اهتزاز.
-///
-/// ConsumerWidget عادي (لا حاجة لـ State محلي) — كل قيمة معروضة مقروءة
-/// مباشرة من AudioService/PersistenceService، وأي تغيير يعيد بناء الواجهة
-/// تلقائياً عبر Riverpod بدون setState() يدوي.
-class SettingsDialog extends ConsumerWidget {
+class SettingsDialog extends ConsumerStatefulWidget {
   const SettingsDialog({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // كلا الـ providers من نوع ChangeNotifierProvider، فأي notifyListeners()
-    // بـ AudioService أو PersistenceService يعيد بناء هالواجهة تلقائياً.
-    final audioService = ref.watch(audioServiceProvider);
-    final persistence = ref.watch(persistenceServiceProvider);
+  ConsumerState<SettingsDialog> createState() => _SettingsDialogState();
+}
+
+class _SettingsDialogState extends ConsumerState<SettingsDialog> {
+  @override
+  Widget build(BuildContext context) {
+    final audioService = ref.read(audioServiceProvider);
+    final persistence = ref.read(persistenceServiceProvider);
+    final audioSettings = ref.watch(audioSettingsProvider);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -2514,31 +2606,42 @@ class SettingsDialog extends ConsumerWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
+                    // زر المؤثرات الصوتية (SFX)
                     _buildToggleButton(
                       iconOn: 'sound_on.png',
                       iconOff: 'sound_off.png',
-                      isActive: persistence.isSoundEnabled,
+                      isActive: audioSettings.isSoundEnabled,
                       onTap: () {
-                       audioService.playTap();
-                       audioService.toggleSound(!persistence.isSoundEnabled);
+                        audioService.playTap();
+                        ref
+                            .read(audioSettingsProvider.notifier)
+                            .toggleSound(!audioSettings.isSoundEnabled);
                       },
                     ),
+                    // زر الموسيقى الخلفية (BGM)
                     _buildToggleButton(
                       iconOn: 'music_on.png',
                       iconOff: 'music_off.png',
-                      isActive: persistence.isMusicEnabled,
+                      isActive: audioSettings.isMusicEnabled,
                       onTap: () {
                         audioService.playTap();
-                        audioService.toggleMusic(!persistence.isMusicEnabled);
+                        final newValue = !audioSettings.isMusicEnabled;
+                        ref
+                            .read(audioSettingsProvider.notifier)
+                            .toggleMusic(newValue);
+                        audioService.toggleMusic(newValue);
                       },
                     ),
+                    // زر الاهتزاز
                     _buildToggleButton(
                       iconOn: 'vibration_on.png',
                       iconOff: 'vibration_off.png',
                       isActive: persistence.isVibrationEnabled,
-                      onTap: () {
+                      onTap: () async {
                         audioService.playTap();
-                        persistence.setVibrationEnabled(!persistence.isVibrationEnabled);
+                        await persistence.setVibrationEnabled(
+                            !persistence.isVibrationEnabled);
+                        if (mounted) setState(() {});
                       },
                     ),
                   ],
@@ -2554,7 +2657,8 @@ class SettingsDialog extends ConsumerWidget {
                 audioService.playTap();
                 Navigator.of(context).pop();
               },
-              child: Image.asset(GameConfig.getIconAsset('cancel.png'), width: 44, height: 44),
+              child: Image.asset(GameConfig.getIconAsset('cancel.png'),
+                  width: 44, height: 44),
             ),
           ),
         ],
@@ -2701,7 +2805,7 @@ void main() async {
   runApp(
     ProviderScope(
       overrides: [
-        persistenceServiceProvider.overrideWith((ref) => PersistenceService(prefs)),
+        persistenceServiceProvider.overrideWithValue(PersistenceService(prefs)),
       ],
       child: const MyApp(),
     ),

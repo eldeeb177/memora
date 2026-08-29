@@ -1,126 +1,150 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/legacy.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:test_app/features/game/domain/game_entities.dart';
 
-/// المصدر الوحيد للحقيقة (Single Source of Truth) لكل الإعدادات المحفوظة.
-///
-/// أي قيمة محفوظة بالتطبيق (صوت، موسيقى، اهتزاز، ثيم، تقدّم اللعبة) تُقرأ
-/// وتُكتب من هون فقط. لا يوجد أي كلاس آخر يحتفظ بنسخته الخاصة من هذه القيم.
-///
-/// ChangeNotifier بسيط عشان أي واجهة تستمع لتغييرات القيم القابلة للتبديل
-/// (صوت، موسيقى، اهتزاز، تلميحات...) تتحدث تلقائياً بدون setState() يدوي.
-///
-/// مهم: أي setter بيغيّر قيمة ممكن تُعرض بواجهة (زي أيقونة مفعّلة/معطّلة)
-/// لازم يستدعي notifyListeners() وإلا الواجهة ما بتتحدث إلا لو انبنت من
-/// جديد (مثال: فتح/إغلاق نافذة الإعدادات).
-class PersistenceService extends ChangeNotifier {
+/// ثوابت مفاتيح التخزين لمنع الأخطاء النصية (Typos)
+class StorageKeys {
+  const StorageKeys._();
+
+  static const String highestLevel = 'highestUnlockedLevel';
+  static const String soundEnabled = 'isSoundEnabled';
+  static const String musicEnabled = 'isMusicEnabled';
+  static const String vibrationEnabled = 'isVibrationEnabled';
+  static const String themeId = 'selectedThemeId';
+  static const String easySlotsIndex = 'easySlotsIndex';
+  static const String hintsCount = 'hintsCount';
+  static const String undoCount = 'undoCount';
+
+  static const String levelStarsPrefix = 'level_stars_';
+  static const String levelSlotsPrefix = 'level_slots_';
+  static const String levelDifficultyPrefix = 'level_diff_';
+}
+
+/// المصدر الوحيد للبيانات التخزينية المباشرة (Pure Data Layer).
+/// 
+/// تم فصل إدارة الحالة عن التخزين وإلغاء ChangeNotifier والاعتماد على Riverpod عادي.
+class PersistenceService {
   final SharedPreferences _prefs;
 
   PersistenceService(this._prefs);
 
-  static const String _keyHighestLevel = 'highestUnlockedLevel';
-  static const String _keySoundEnabled = 'isSoundEnabled';
-  static const String _keyMusicEnabled = 'isMusicEnabled';
-  static const String _keyVibrationEnabled = 'isVibrationEnabled';
-  static const String _keyThemeId = 'selectedThemeId';
-  static const String _keyEasySlotsIndex = 'easySlotsIndex';
-  static const String _keyHintsCount = 'hintsCount';
-  static const String _keyUndoCount = 'undoCount';
-
   static const int defaultHintsCount = 5;
   static const int defaultUndoCount = 10;
 
-  // --- تقدّم اللعبة (المستوى الأعلى الذي وصل له اللاعب) ---
-  //
-  // يُستخدم هذا الرقم لتحديد من أي مستوى يبدأ اللاعب عند اختيار الصعوبة
-  // "متوسط" أو "صعب" من شاشة البداية (استكمال التقدّم بدل البدء من 1 كل
-  // مرة). وضع "سهل" مستقل تماماً (Free Play بدون مستويات).
-  int get highestUnlockedLevel => _prefs.getInt(_keyHighestLevel) ?? 1;
+  // --- دوال عامة (Generic Helpers) لتمرير وقراءة القيم بسهولة ---
+
+  T _getValue<T>(String key, T defaultValue) {
+    if (T == bool) {
+      return (_prefs.getBool(key) ?? defaultValue) as T;
+    } else if (T == int) {
+      return (_prefs.getInt(key) ?? defaultValue) as T;
+    } else if (T == String) {
+      return (_prefs.getString(key) ?? defaultValue) as T;
+    }
+    return defaultValue;
+  }
+
+  Future<bool> _setValue<T>(String key, T value) async {
+    if (value is bool) {
+      return await _prefs.setBool(key, value);
+    } else if (value is int) {
+      return await _prefs.setInt(key, value);
+    } else if (value is String) {
+      return await _prefs.setString(key, value);
+    }
+    return false;
+  }
+
+  // --- تقدّم اللعبة والمستويات ---
+
+  int get highestUnlockedLevel =>
+      _getValue<int>(StorageKeys.highestLevel, 1);
+
   int getUnlockedLevel() => highestUnlockedLevel;
-  Future<void> setHighestUnlockedLevel(int level) =>
-      _prefs.setInt(_keyHighestLevel, level);
 
-  // --- الصوت ---
-  bool get isSoundEnabled => _prefs.getBool(_keySoundEnabled) ?? true;
-  Future<void> setSoundEnabled(bool enabled) async {
-    await _prefs.setBool(_keySoundEnabled, enabled);
-    notifyListeners();
-  }
+  Future<bool> setHighestUnlockedLevel(int level) =>
+      _setValue<int>(StorageKeys.highestLevel, level);
 
-  // --- الموسيقى ---
-  bool get isMusicEnabled => _prefs.getBool(_keyMusicEnabled) ?? true;
-  Future<void> setMusicEnabled(bool enabled) async {
-    await _prefs.setBool(_keyMusicEnabled, enabled);
-    notifyListeners();
-  }
+  // --- إعدادات الصوت، الموسيقى، والاهتزاز ---
 
-  // --- الاهتزاز ---
-  bool get isVibrationEnabled => _prefs.getBool(_keyVibrationEnabled) ?? true;
-  Future<void> setVibrationEnabled(bool enabled) async {
-    await _prefs.setBool(_keyVibrationEnabled, enabled);
-    notifyListeners();
-  }
+  bool get isSoundEnabled =>
+      _getValue<bool>(StorageKeys.soundEnabled, true);
 
-  // --- الثيم المختار ---
-  String get selectedThemeId => _prefs.getString(_keyThemeId) ?? 'cans';
-  Future<void> setSelectedThemeId(String themeId) =>
-      _prefs.setString(_keyThemeId, themeId);
+  Future<bool> setSoundEnabled(bool enabled) =>
+      _setValue<bool>(StorageKeys.soundEnabled, enabled);
 
-  // --- عدد القطع المحفوظ لوضع "سهل" بشاشة البداية ---
-  int get easySlotsIndex => _prefs.getInt(_keyEasySlotsIndex) ?? 1;
-  Future<void> setEasySlotsIndex(int index) =>
-      _prefs.setInt(_keyEasySlotsIndex, index);
+  bool get isMusicEnabled =>
+      _getValue<bool>(StorageKeys.musicEnabled, true);
 
-  // --- عدد التلميحات المتبقية (مستقل عن أي شاشة، يُحفظ دائماً) ---
-  int get hintsCount => _prefs.getInt(_keyHintsCount) ?? defaultHintsCount;
+  Future<bool> setMusicEnabled(bool enabled) =>
+      _setValue<bool>(StorageKeys.musicEnabled, enabled);
 
-  Future<void> setHintsCount(int count) async {
-    await _prefs.setInt(_keyHintsCount, count);
-    notifyListeners();
-  }
+  bool get isVibrationEnabled =>
+      _getValue<bool>(StorageKeys.vibrationEnabled, true);
 
-  // --- عدد مرات التراجع المتبقية ---
-  int get undoCount => _prefs.getInt(_keyUndoCount) ?? defaultUndoCount;
+  Future<bool> setVibrationEnabled(bool enabled) =>
+      _setValue<bool>(StorageKeys.vibrationEnabled, enabled);
 
-  Future<void> setUndoCount(int count) async {
-    await _prefs.setInt(_keyUndoCount, count);
-    notifyListeners();
-  }
+  // --- الثيمات وتوليد الصعوبة ---
 
-  static const String _keyLevelStarsPrefix = 'level_stars_';
+  String get selectedThemeId =>
+      _getValue<String>(StorageKeys.themeId, 'cans');
 
-  /// جلب النجوم للمرحلة
+  Future<bool> setSelectedThemeId(String themeId) =>
+      _setValue<String>(StorageKeys.themeId, themeId);
+
+  int get easySlotsIndex =>
+      _getValue<int>(StorageKeys.easySlotsIndex, 1);
+
+  Future<bool> setEasySlotsIndex(int index) =>
+      _setValue<int>(StorageKeys.easySlotsIndex, index);
+
+  // --- التلميحات والتراجعات ---
+
+  int get hintsCount =>
+      _getValue<int>(StorageKeys.hintsCount, defaultHintsCount);
+
+  Future<bool> setHintsCount(int count) =>
+      _setValue<int>(StorageKeys.hintsCount, count);
+
+  int get undoCount =>
+      _getValue<int>(StorageKeys.undoCount, defaultUndoCount);
+
+  Future<bool> setUndoCount(int count) =>
+      _setValue<int>(StorageKeys.undoCount, count);
+
+  // --- تقدم النجوم والمراحل ---
+
   int getStarsForLevel(int levelNumber) {
-    return _prefs.getInt('$_keyLevelStarsPrefix$levelNumber') ?? 0;
+    return _getValue<int>('${StorageKeys.levelStarsPrefix}$levelNumber', 0);
   }
 
-  /// حفظ النجوم (يحفظ القيمة الأعلى فقط)
   Future<void> saveStarsForLevel(int levelNumber, int stars) async {
     final currentStars = getStarsForLevel(levelNumber);
     if (stars > currentStars) {
-      await _prefs.setInt('$_keyLevelStarsPrefix$levelNumber', stars);
-      notifyListeners();
+      await _setValue<int>('${StorageKeys.levelStarsPrefix}$levelNumber', stars);
     }
   }
 
-  static const String _keyLevelSlotsPrefix = 'level_slots_';
-  static const String _keyLevelDifficultyPrefix = 'level_diff_';
-
-  /// حفظ بيانات المستوى (عدد العلب والصعوبة)
-  Future<void> saveLevelConfig(int levelNumber, int slotCount, String difficulty) async {
-    await _prefs.setInt('$_keyLevelSlotsPrefix$levelNumber', slotCount);
-    await _prefs.setString('$_keyLevelDifficultyPrefix$levelNumber', difficulty);
+  Future<void> saveLevelConfig(
+      int levelNumber, int slotCount, String difficulty) async {
+    await _setValue<int>('${StorageKeys.levelSlotsPrefix}$levelNumber', slotCount);
+    await _setValue<String>(
+        '${StorageKeys.levelDifficultyPrefix}$levelNumber', difficulty);
   }
 
-  /// جلب عدد العلب المخصص للمستوى
   int getSlotsForLevel(int levelNumber) {
-    return _prefs.getInt('$_keyLevelSlotsPrefix$levelNumber') ?? ((4 + (levelNumber % 8)).clamp(4, 12));
+    return _getValue<int>(
+      '${StorageKeys.levelSlotsPrefix}$levelNumber',
+      (4 + (levelNumber % 8)).clamp(4, 12),
+    );
   }
 
-  /// جلب صعوبة المستوى (افتراضي medium)
   Difficulty getDifficultyForLevel(int levelNumber) {
-    final diffStr = _prefs.getString('$_keyLevelDifficultyPrefix$levelNumber');
+    final diffStr = _getValue<String?>(
+      '${StorageKeys.levelDifficultyPrefix}$levelNumber',
+      null,
+    );
     if (diffStr == null) return Difficulty.medium;
     return Difficulty.values.firstWhere(
       (e) => e.name == diffStr,
@@ -129,13 +153,9 @@ class PersistenceService extends ChangeNotifier {
   }
 }
 
-/// يُهيَّأ إجبارياً بـ main() قبل تشغيل التطبيق عبر overrideWith.
-///
-/// ChangeNotifierProvider عشان أي واجهة تراقب قيمة قابلة للتبديل (زي
-/// الصوت/الموسيقى/الاهتزاز/التلميحات) تتحدث تلقائياً بدون setState() يدوي.
-final persistenceServiceProvider = ChangeNotifierProvider<PersistenceService>((ref) {
+/// Provider جديد وسريع ممتد من `Provider` العادي بدل `ChangeNotifierProvider` المهجور
+final persistenceServiceProvider = Provider<PersistenceService>((ref) {
   throw UnimplementedError(
-    'PersistenceService لازم يتم تهيئته بـ main() قبل تشغيل التطبيق '
-    '(عبر persistenceServiceProvider.overrideWith).',
+    'PersistenceService يجب تهيئته في main.dart عبر overrideWithValue',
   );
 });

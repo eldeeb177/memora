@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
 
-void showLottieOnTop(BuildContext context, String assetPath) {
-  // استخدام rootNavigator لتضمين التأثير في الشاشة العلوية المطلقة
+/// يُنشئ OverlayEntry لعرض انيميشن Lottie ويُرجع المرجع لتنظيفه يدويًا عند الحاجة.
+OverlayEntry? showLottieOnTop(BuildContext context, String assetPath) {
   final overlay = Navigator.of(context, rootNavigator: true).overlay;
-  if (overlay == null) return;
+  if (overlay == null) return null;
 
-  late OverlayEntry entry;
+  OverlayEntry? entry;
   entry = OverlayEntry(
     builder: (context) => Positioned.fill(
-      child: IgnorePointer( // لمنع حجب اللمسات عن الـ Dialog
+      child: IgnorePointer(
         child: Material(
           color: Colors.transparent,
           child: Center(
@@ -17,10 +17,10 @@ void showLottieOnTop(BuildContext context, String assetPath) {
               assetPath,
               repeat: false,
               onLoaded: (composition) {
-                // إزالة التأثير تلقائياً بعد انتهاء مدة الانيميشن
                 Future.delayed(composition.duration, () {
-                  if (entry.mounted) {
-                    entry.remove();
+                  if (entry != null && entry!.mounted) {
+                    entry!.remove();
+                    entry = null;
                   }
                 });
               },
@@ -31,5 +31,13 @@ void showLottieOnTop(BuildContext context, String assetPath) {
     ),
   );
 
-  overlay.insert(entry);
+  overlay.insert(entry!);
+  return entry;
+}
+
+/// دالة مساعدة لإزالة الـ OverlayEntry بشكل آمن ومنع تسريب الذاكرة
+void removeLottieOverlay(OverlayEntry? entry) {
+  if (entry != null && entry.mounted) {
+    entry.remove();
+  }
 }
