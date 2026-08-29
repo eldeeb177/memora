@@ -6,7 +6,6 @@
 .DS_Store
 .atom/
 .build/
-.windows/
 .buildlog/
 .history
 .svn/
@@ -44,3 +43,4 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/windows
