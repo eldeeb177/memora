@@ -3,10 +3,12 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/config/difficulty_config.dart';
 import 'package:test_app/core/services/audio_service.dart';
+import 'package:test_app/core/services/google_ad.dart';
+import 'package:test_app/core/services/level_progression_service.dart';
 import 'package:test_app/core/services/persistence_service.dart';
 import 'package:test_app/features/game/domain/game_entities.dart';
-import 'package:test_app/features/shop/domain/item_theme_model.dart';
 import 'package:test_app/features/shop/presentation/selected_theme_notifier.dart';
 
 class GameNotifier extends Notifier<GameState> {
@@ -22,16 +24,23 @@ class GameNotifier extends Notifier<GameState> {
 
   /// بدء لعبة جديدة من شاشة البداية.
   ///
-  /// يتم اختيار ثيم عشوائي وتطبيقه عند بدء كل لعبة جديدة.
-  void startGame(Difficulty difficulty, int slots) {
-    // 💡 اختيار وتطبيق ثيم عشوائي من الثيمات المتاحة
-    final randomTheme = availableThemes[_random.nextInt(availableThemes.length)];
-    ref.read(selectedThemeProvider.notifier).setTheme(randomTheme);
+  /// نقرأ [adServiceProvider] هنا فقط لضمان بدء تحميل إعلان المكافأة في
+  /// الخلفية من هذه اللحظة بالضبط (Riverpod كسول: لا يُنشئ AdService،
+  /// وبالتالي لا يبدأ التحميل، إلا عند أول قراءة فعلية لهذا الـ
+  /// Provider من أي مكان بالتطبيق). هذا يمنح التحميل ثواني إضافية
+  /// أثناء الانتقال البصري لشاشة اللعب، بدل انتظار اللاعب لحظة ضغطه
+  /// الفعلي على "تلميح" أو زر الثيم.
+void startGame(Difficulty difficulty, int slots) {
+    // تأخير بسيط قبل بدء تحميل الإعلان: تحميل WebView الداخلي لـ SDK
+    // الإعلانات عملية ثقيلة نسبياً على أجهزة متوسطة الأداء، وقد تتزامن
+    // مع أول رسم/تحميل لشاشة اللعبة نفسها فتسبب تهنيجاً ملحوظاً في أول
+    // ثوانٍ. تأخير بسيط يمنح اللعبة فرصة الاستقرار بصرياً أولاً.
+    Future.delayed(const Duration(seconds: 30), () {
+      ref.read(adServiceProvider);
+    });
 
-    final startLevel = difficulty == Difficulty.easy
-        ? 1
-        : ref.read(persistenceServiceProvider).highestUnlockedLevel;
-
+    final startLevel =
+        ref.read(levelProgressionServiceProvider).startingLevelFor(difficulty);
     state = _generateNewState(startLevel, difficulty, slots);
     _syncTicker();
   }
@@ -47,39 +56,59 @@ class GameNotifier extends Notifier<GameState> {
     );
     _syncTicker();
   }
-/// بدء مستوى محدد باسمه/رقمه وقراءة إعداداته من PersistenceService
+
+   /// بدء مستوى محدد باسمه/رقمه وقراءة إعداداته من [LevelProgressionService].
+  ///
+  /// forceSlots: true دائماً هنا — هذا المسار الوحيد الذي يعني "استعد
+  /// نفس المستوى كما تركه اللاعب" (من شاشة اختيار المستوى)، وليس
+  /// "ولّد لي نسخة جديدة عشوائية من هذا الرقم".
   void startLevel(int levelNumber) {
-    final persistence = ref.read(persistenceServiceProvider);
-    
-    // جلب الإعدادات المحفوظة سابقاً أو التوليد الافتراضي
-    final difficulty = persistence.getDifficultyForLevel(levelNumber);
-    final slots = persistence.getSlotsForLevel(levelNumber);
-
-    final randomTheme = availableThemes[_random.nextInt(availableThemes.length)];
-    ref.read(selectedThemeProvider.notifier).setTheme(randomTheme);
-
-    state = _generateNewState(levelNumber, difficulty, slots);
+    final config = ref.read(levelProgressionServiceProvider).configFor(levelNumber);
+    state = _generateNewState(
+      levelNumber,
+      config.difficulty,
+      config.slots,
+      forceSlots: true,
+    );
     _syncTicker();
   }
 
-  /// توليد حالة اللعبة وحفظ إعدادات المستوى المختار
-  GameState _generateNewState(int levelNumber, Difficulty difficulty, int slots) {
-    int actualSlots = slots;
+  
+  /// توليد حالة اللعبة وحفظ إعدادات المستوى المختار.
+  ///
+  /// عدد القطع الفعلي يُشتق من [kDifficultyTiers] — مصدر الحقيقة الوحيد
+  /// لمنحنى الصعوبة في المشروع بأكمله (راجع `difficulty_config.dart`).
+  /// [requestedSlots] يُحترَم كما هو فقط في وضع "سهل"؛ في "متوسط"
+  /// و"صعب" هو مجرد قيمة مبدئية تُستبدل بقيمة عشوائية ضمن مدى الصعوبة.
+    /// [forceSlots]: true عند استعادة مستوى محفوظ مسبقاً (زيارة ثانية عبر
+  /// شاشة اختيار المستوى) — يعني "احترم requestedSlots كما هو حرفياً،
+  /// حتى لو الصعوبة medium/hard". false عند توليد مستوى جديد لأول مرة
+  /// (بدء لعبة، أو next level) — في هذه الحالة يبقى السلوك الأصلي: عدد
+  /// القطع عشوائي ضمن مدى الصعوبة (باستثناء وضع easy، الذي يحترم دائماً
+  /// الاختيار اليدوي للاعب بغض النظر عن forceSlots).
+  GameState _generateNewState(
+    int levelNumber,
+    Difficulty difficulty,
+    int requestedSlots, {
+    bool forceSlots = false,
+  }) {
+    final tier = kDifficultyTiers[difficulty]!;
+    final actualSlots = (difficulty == Difficulty.easy || forceSlots)
+        ? requestedSlots
+        : tier.randomSlotCount(_random.nextInt);
 
-    if (difficulty == Difficulty.medium && slots == 4) {
-      actualSlots = 5 + _random.nextInt(6);
-    } else if (difficulty == Difficulty.hard && slots == 4) {
-      actualSlots = 7 + _random.nextInt(6);
-    }
+    // حفظ إعدادات المستوى لاسترجاعها بنفس العلب والصعوبة لاحقاً. عند
+    // forceSlots (استعادة مستوى محفوظ) هذا يعيد كتابة نفس القيمة التي
+    // قرأناها للتو — عملية بلا أثر فعلي (no-op)، لكن إبقاءها هنا (بدل
+    // تخصيصها بشرط إضافي) يحافظ على "نقطة حفظ واحدة فقط" لعدد القطع في
+    // كل المسارات، بدل تشتيت الحفظ بين أكثر من مكان.
+    ref.read(levelProgressionServiceProvider).recordLevelConfig(
+          levelNumber: levelNumber,
+          actualSlots: actualSlots,
+          difficulty: difficulty,
+        );
 
-    // حفظ إعدادات المستوى لاسترجاعها بنفس العلب والصعوبة لاحقاً
-    ref.read(persistenceServiceProvider).saveLevelConfig(
-      levelNumber,
-      actualSlots,
-      difficulty.name,
-    );
-
-    final level = _generateLevel(levelNumber, difficulty, actualSlots);
+    final level = _generateLevel(levelNumber, difficulty, actualSlots, tier);
 
     List<Can> shuffledRow;
     do {
@@ -96,29 +125,33 @@ class GameNotifier extends Notifier<GameState> {
     );
   }
 
-  GameLevel _generateLevel(int levelNumber, Difficulty difficulty, int slots) {
+  GameLevel _generateLevel(
+    int levelNumber,
+    Difficulty difficulty,
+    int slots,
+    DifficultyTier tier,
+  ) {
     final selectedTheme = ref.read(selectedThemeProvider);
-    final int availableCount = min(selectedTheme.itemsCount, CanColor.values.length);
-    final availableColors = CanColor.values.take(availableCount).toList();
+    final int availableCount = min(selectedTheme.itemsCount, kAllPieceIds.length);
+    final availablePieces = kAllPieceIds.take(availableCount).toList();
     final int safeSlots = min(slots, availableCount);
 
-    List<CanColor> colors;
+    List<PieceId> pieces;
 
-    if (difficulty == Difficulty.easy) {
-      // السهل: يُسمح بتكرار القطع
-      colors = List.generate(
+    if (tier.allowDuplicateColors) {
+      pieces = List.generate(
         safeSlots,
-        (_) => availableColors[_random.nextInt(availableColors.length)],
+        (_) => availablePieces[_random.nextInt(availablePieces.length)],
       );
     } else {
-      // المتوسط والصعب: قطع فريدة (لا تكرار)
-      final shuffledColors = List<CanColor>.from(availableColors)..shuffle(_random);
-      colors = shuffledColors.take(safeSlots).toList();
+      // قطع فريدة (لا تكرار)
+      final shuffledPieces = List<PieceId>.from(availablePieces)..shuffle(_random);
+      pieces = shuffledPieces.take(safeSlots).toList();
     }
 
     final sequence = List.generate(
       safeSlots,
-      (index) => Can(id: 'can_$index', color: colors[index]),
+      (index) => Can(id: 'can_$index', piece: pieces[index]),
     );
 
     return GameLevel(levelNumber: levelNumber, slotCount: safeSlots, secretSequence: sequence);
@@ -127,7 +160,7 @@ class GameNotifier extends Notifier<GameState> {
   int _countMatches(List<Can> row, List<Can> secret) {
     int matches = 0;
     for (int i = 0; i < row.length; i++) {
-      if (row[i].color == secret[i].color) matches++;
+      if (row[i].piece == secret[i].piece) matches++;
     }
     return matches;
   }
@@ -171,7 +204,6 @@ class GameNotifier extends Notifier<GameState> {
     state = newState;
 
     if (newState.isLevelComplete) {
-      _unlockNextLevelIfNeeded(newState.currentLevel.levelNumber);
       _ticker?.cancel();
     }
   }
@@ -195,7 +227,7 @@ class GameNotifier extends Notifier<GameState> {
   List<Can> _shuffleUnmatchedPair(List<Can> playerRow, List<Can> secretSequence) {
     final unmatchedIndices = <int>[
       for (int i = 0; i < playerRow.length; i++)
-        if (playerRow[i].color != secretSequence[i].color) i,
+        if (playerRow[i].piece != secretSequence[i].piece) i,
     ];
 
     if (unmatchedIndices.length < 2) return secretSequence;
@@ -227,14 +259,6 @@ class GameNotifier extends Notifier<GameState> {
     }
   }
 
-  void _unlockNextLevelIfNeeded(int completedLevelNumber) {
-    final persistence = ref.read(persistenceServiceProvider);
-    final nextLevel = completedLevelNumber + 1;
-    if (nextLevel > persistence.highestUnlockedLevel) {
-      persistence.setHighestUnlockedLevel(nextLevel);
-    }
-  }
-
   void _syncTicker() {
     _ticker?.cancel();
     if (state.difficulty != Difficulty.hard) return;
@@ -246,9 +270,6 @@ class GameNotifier extends Notifier<GameState> {
       );
     });
   }
-
-  
-  
 }
 
 final gameProvider = NotifierProvider<GameNotifier, GameState>(GameNotifier.new);

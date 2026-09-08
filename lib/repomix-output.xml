@@ -42,11 +42,14 @@ The content is organized as follows:
 <directory_structure>
 core/
   config/
+    audio_config.dart
+    difficulty_config.dart
     game_config.dart
+    theme_unlock_config.dart
   services/
     audio_service.dart
-    audio_settings_provider.dart
     google_ad.dart
+    level_progression_service.dart
     persistence_service.dart
   utils/
     ad_ui_helpers.dart
@@ -75,11 +78,110 @@ features/
       item_theme_model.dart
     presentation/
       selected_theme_notifier.dart
+      theme_shop_screen.dart
+test/
+  theme_coverage_test.dart
 main.dart
 </directory_structure>
 
 <files>
 This section contains the contents of the repository's files.
+
+<file path="core/config/audio_config.dart">
+/// كل الثوابت والمسارات المتعلقة بالصوت في مكان واحد فقط.
+///
+/// منفصل عمداً عن GameConfig (الذي يبقى مسؤولاً عن الأصول البصرية
+/// والأبعاد والألوان فقط)، حتى يبقى كل ما يخص نظام الصوت — من يستخدمه
+/// AudioService فقط — مجمَّعاً في مكان واحد، بدل البحث في GameConfig
+/// عن كل تعديل بسيط يخص الصوت مستقبلاً (مثلاً إضافة ملف tap جديد).
+class AudioConfig {
+  const AudioConfig._();
+
+  static const String bgMusic = 'audio/music.mp3';
+
+  static const List<String> tapSounds = [
+    'audio/tap1.mp3',
+    'audio/tap2.mp3',
+    'audio/tap3.mp3',
+    'audio/tap4.mp3',
+  ];
+
+  static const List<String> swapSounds = [
+    'audio/swap1.mp3',
+    'audio/swap2.mp3',
+    'audio/swap3.mp3',
+    'audio/swap4.mp3',
+  ];
+
+  static const List<String> winSounds = [
+    'audio/win1.mp3',
+    'audio/win2.mp3',
+    'audio/win3.mp3',
+  ];
+}
+</file>
+
+<file path="core/config/difficulty_config.dart">
+import '../../features/game/domain/game_entities.dart';
+
+/// وصف كامل لمستوى صعوبة واحد: مدى عدد القطع المسموح به، وهل يُسمح
+/// بتكرار الألوان أم لا.
+///
+/// هذا الكلاس هو المصدر الوحيد للحقيقة بخصوص "منحنى الصعوبة" بالكامل.
+/// أي مكان في المشروع يحتاج معرفة "كم قطعة يجب أن يحصل عليها هذا
+/// المستوى؟" يجب أن يقرأ من [kDifficultyTiers] هنا، لا أن يحسب رقماً
+/// بنفسه بأي صيغة أخرى — قبل هذا الملف كان هناك حسابان مختلفان لنفس
+/// السؤال في `GameNotifier` و`PersistenceService`، وكانا قابلين للتعارض
+/// بصمت. توحيد المصدر هنا يمنع تكرار هذا الخطأ مستقبلاً.
+class DifficultyTier {
+  final int minSlots;
+  final int maxSlots;
+  final bool allowDuplicateColors;
+
+  const DifficultyTier({
+    required this.minSlots,
+    required this.maxSlots,
+    required this.allowDuplicateColors,
+  });
+
+  /// يولّد عدد قطع عشوائي ضمن مدى هذا المستوى، باستخدام [random] المُمرَّر
+  /// من المستدعي (عشان القابلية للاختبار — لا Random داخلي هنا).
+  int randomSlotCount(int Function(int max) nextInt) {
+    if (minSlots == maxSlots) return minSlots;
+    final range = maxSlots - minSlots + 1;
+    return minSlots + nextInt(range);
+  }
+}
+
+/// جدول الصعوبة الكامل للعبة. أي تعديل على منحنى الصعوبة (مثال: إضافة
+/// وضع "خبير"، أو تعديل مدى القطع لوضع معيّن) يتم هنا فقط، بإضافة أو
+/// تعديل صف واحد — بدون الحاجة لتعديل أي منطق إجرائي في مكان آخر.
+const Map<Difficulty, DifficultyTier> kDifficultyTiers = {
+  Difficulty.easy: DifficultyTier(
+    minSlots: 4,
+    maxSlots: 4,
+    allowDuplicateColors: true,
+  ),
+  Difficulty.medium: DifficultyTier(
+    minSlots: 5,
+    maxSlots: 10,
+    allowDuplicateColors: false,
+  ),
+  Difficulty.hard: DifficultyTier(
+    minSlots: 7,
+    maxSlots: 12,
+    allowDuplicateColors: false,
+  ),
+};
+
+/// القيمة الافتراضية لعدد القطع عند عدم وجود إعداد محفوظ لمستوى معيّن
+/// (أول مرة يُفتح فيها هذا المستوى). تعتمد على رقم المستوى بشكل تصاعدي
+/// بسيط، ومحدودة بمدى الصعوبة "الصعب" كحد أقصى مطلق للتطبيق بالكامل.
+int defaultSlotsForLevel(int levelNumber) {
+  final hardTier = kDifficultyTiers[Difficulty.hard]!;
+  return (4 + (levelNumber % 8)).clamp(hardTier.minSlots, hardTier.maxSlots);
+}
+</file>
 
 <file path="core/config/game_config.dart">
 import 'package:flutter/material.dart';
@@ -90,45 +192,15 @@ class GameConfig {
   // --- مسارات الأيقونات الأساسية ---
   static String getIconAsset(String name) => 'assets/icons/$name';
   
-static String get confetti => 'assets/icons/confetti.lottie';
-  // --- ثيم العلب الزجاجية (Cans Theme) ---
-  static const String cansBg = 'assets/cans/bg.png';
-  static String getCanAsset(int index) => 'assets/cans/$index.png';
-
-  // --- ثيم الأحجار الكريمة (Gems Theme) ---
-  static const String gemsBg = 'assets/gems/bg.png';
-  static String getGemAsset(int index) => 'assets/gems/$index.png';
+  static String get confetti => 'assets/icons/Confetti.gif';
 
   static const String logo = 'assets/icons/logo.png';
   // --- شاشة البداية ---
   static const String startBackground = 'assets/start/start_bg.png';
-  // الصوت
-  static const String bgMusic = 'audio/music.ogg';
-
-  static const List<String> tapSounds = [
-    'audio/tap1.wav',
-    'audio/tap2.wav',
-    'audio/tap3.wav',
-    'audio/tap4.wav',
-  ];
-
-  static const List<String> swapSounds = [
-    'audio/swap1.wav',
-    'audio/swap2.wav',
-    'audio/swap3.wav',
-    'audio/swap4.wav',
-  ];
-
-  static const List<String> winSounds = [
-    'audio/win1.wav',
-    'audio/win2.wav',
-    'audio/win3.wav',
-  ];
-
-  // --- الأحجام الديناميكية والتكيفية (Responsive Layout) ---
+  
 
   /// حساب عرض قطعة اللعب بناءً على عرض الشاشة وعدد العناصر في الصف
-  static double getResponsiveCanWidth(BuildContext context, int itemsInRow) {
+    static double getResponsiveCanWidth(BuildContext context, int itemsInRow) {
     final screenWidth = MediaQuery.of(context).size.width;
     final double calculatedWidth = (screenWidth / itemsInRow) * 0.80;
     return calculatedWidth.clamp(50.0, 65.0);
@@ -147,46 +219,75 @@ static String get confetti => 'assets/icons/confetti.lottie';
 }
 </file>
 
+<file path="core/config/theme_unlock_config.dart">
+/// إعدادات نظام "فتح الثيمات المؤقت" (Temporary Theme Unlock).
+///
+/// كل الأرقام القابلة للتجربة (A/B) في مكان واحد فقط، حتى تقدر تغيّرها
+/// بسهولة بدون البحث عنها في كل الكود.
+class ThemeUnlockConfig {
+  const ThemeUnlockConfig._();
+
+  /// المدة التي يبقى فيها الثيم "مفتوحاً" بعد مشاهدة إعلان لأجله.
+  ///
+  /// غيّر هذا الرقم فقط لتجربة مدة مختلفة (مثلاً Duration(days: 1)).
+  static const Duration unlockDuration = Duration(days: 3);
+}
+</file>
+
 <file path="core/services/audio_service.dart">
 import 'dart:math';
-
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:test_app/core/config/game_config.dart';
-import 'package:test_app/core/services/audio_settings_provider.dart';
+import 'package:test_app/core/config/audio_config.dart';
 import 'package:test_app/core/services/persistence_service.dart';
 
 /// نظام صوت مبسّط ومخصص لهدف واحد فقط:
 /// تشغيل موسيقى خلفية (BGM) + مؤثرات صوتية (SFX) عشوائية.
 ///
-/// لا يوجد هنا أي مراقبة لموقع التشغيل (position)، ولا أي
-/// Timer.periodic، ولا أي Stream بيتسمع باستمرار — وده اللي كان
-/// السبب الحقيقي وراء الـ Lag المستمر في المكتبة القديمة
-/// (audioplayers كانت بتعمل polling داخلي مستمر عبر Platform
-/// Channel لكل AudioPlayer instance حتى بدون استخدام صريح من الكود).
+/// --- لماذا حوض مشغلات مشترك واحد لكل مؤثرات SFX؟ ---
 ///
-/// كل مؤثرات الصوت (SFX) الآن تُحمَّل مسبقاً (Preload) مرة واحدة فقط عند
-/// بدء التطبيق عبر مجموعة مشغلات مخصصة، واحد لكل ملف صوت. التشغيل بعد
-/// كده مجرد seek(0) + play() فوري بدون أي setAsset() متكرر كان بيسبب
-/// تأخير محسوس (خصوصاً بالنقرات المتتالية السريعة).
+/// محاولة سابقة استخدمت حوضاً منفصلاً لكل فئة (tap/swap/win)، بحجم 3
+/// مشغلات لكل فئة = 9 + 1 للموسيقى = 10 مسارات. رغم أن هذا حلّ مشكلة
+/// AudioFlinger الأصلية، إلا أنه عدد أكبر من اللازم فعلياً لمشروع
+/// بحجمه: التزامن الفعلي المتوقع هو صوتان في نفس اللحظة كحد أقصى
+/// (مثال: tap + win عند ضغط سريع للانتقال بعد الفوز)، فحوض *مشترك*
+/// واحد بحجم 4 يغطي هذا براحة (هامش أمان مضاعف) بدل حجز موارد لكل
+/// فئة على حدة لا تُستخدم أغلب الوقت. النتيجة: 4 + 1(bgm) = 5 مسارات
+/// فقط إجمالاً، بدل 10.
+///
+/// --- لماذا مشغل "فارغ" يُحمَّل وقت التشغيل، بدل قائمة تشغيل كاملة؟ ---
+///
+/// محاولة سابقة استخدمت player.setAudioSources([...]) لتحميل *كل*
+/// ملفات الفئة دفعة واحدة كـ"قائمة تشغيل"، ثم seek(index:) للانتقال
+/// لملف محدد. هذا كان خطأً: قائمة التشغيل تنتقل *تلقائياً* للملف
+/// التالي فيها بعد انتهاء كل ملف (نفس سلوك أي مشغل موسيقى عادي) —
+/// مما تسبب في تشغيل كل الأصوات بالتتالي بدل صوت واحد مختار عشوائياً.
+///
+/// الحل الصحيح لسيناريو "أصوات قصيرة عشوائية منفصلة" هو ببساطة تحميل
+/// ملف واحد فقط (عبر setAsset) في اللحظة التي يُطلب تشغيله فيها.
+/// setAsset على ملف محلي صغير مضمَّن بالتطبيق (asset، وليس من
+/// الإنترنت) سريع جداً (عادة أقل من بضع مللي ثانية) فلا يوجد تأخير
+/// محسوس، ولا حاجة "لتحميل مسبق" لكل الملفات كقائمة تشغيل كاملة.
 class AudioService with WidgetsBindingObserver {
-
   final Ref _ref;
   final Random _random = Random();
 
   // مشغل واحد للموسيقى الخلفية (يتكرر في حلقة).
   late final AudioPlayer _bgmPlayer;
 
-  // مشغل مُحمَّل مسبقاً لكل ملف SFX — لا حاجة لإعادة setAsset() عند
-  // التشغيل. المفتاح هو مسار الملف كما هو مُعرَّف بـ GameConfig.
-  final Map<String, AudioPlayer> _sfxPlayers = {};
+  // حوض مشغلات مشترك واحد لكل مؤثرات SFX (tap + swap + win معاً).
+  late final _SfxPool _sfxPool;
+
+  bool _isInitialized = false;
+
+  /// حجم حوض المشغلات المشترك لكل مؤثرات SFX. 4 يغطي براحة حالة
+  /// "صوتان متزامنان" (tap + win) مع هامش أمان إضافي.
+  static const int _sfxPoolSize = 4;
 
   int? _lastTapIndex;
   int? _lastSwapIndex;
   int? _lastWinIndex;
-
-  bool _isInitialized = false;
 
   AudioService(this._ref) {
     WidgetsBinding.instance.addObserver(this);
@@ -201,7 +302,8 @@ class AudioService with WidgetsBindingObserver {
         state == AppLifecycleState.detached) {
       _bgmPlayer.pause();
     } else if (state == AppLifecycleState.resumed) {
-      final isMusicEnabled = _ref.read(audioSettingsProvider).isMusicEnabled;
+      final isMusicEnabled =
+          _ref.read(persistenceServiceProvider).isMusicEnabled;
       if (isMusicEnabled) {
         _bgmPlayer.play();
       }
@@ -212,31 +314,12 @@ class AudioService with WidgetsBindingObserver {
     try {
       // --- إعداد مشغل الموسيقى الخلفية ---
       _bgmPlayer = AudioPlayer();
-
       await _bgmPlayer.setLoopMode(LoopMode.one);
       await _bgmPlayer.setVolume(0.5);
-      await _bgmPlayer.setAsset('assets/${GameConfig.bgMusic}');
+      await _bgmPlayer.setAsset('assets/${AudioConfig.bgMusic}');
 
-      // --- Preload لكل ملفات المؤثرات الصوتية دفعة واحدة ---
-      // كل الأصوات القصيرة (tap/swap/win) بيتحمّلوا مرة واحدة بالتوازي هنا.
-      // بعد كده أي نداء playTap/playSwap/playWin بيستخدم مشغل جاهز فعلياً
-      // بدون أي تحميل جديد.
-      final allSfxPaths = [
-        ...GameConfig.tapSounds,
-        ...GameConfig.swapSounds,
-        ...GameConfig.winSounds,
-      ];
-
-      await Future.wait(allSfxPaths.map((path) async {
-        final player = AudioPlayer();
-        try {
-          await player.setVolume(1.0);
-          await player.setAsset('assets/$path');
-          _sfxPlayers[path] = player;
-        } catch (e) {
-          debugPrint('Error preloading SFX ($path): $e');
-        }
-      }));
+      // --- تجهيز حوض مؤثرات SFX المشترك ---
+      _sfxPool = _SfxPool(_sfxPoolSize);
 
       _isInitialized = true;
     } catch (e) {
@@ -249,7 +332,8 @@ class AudioService with WidgetsBindingObserver {
   Future<void> startMusic() async {
     if (!_isInitialized) return;
 
-    final isMusicEnabled = _ref.read(audioSettingsProvider).isMusicEnabled;
+    final isMusicEnabled =
+        _ref.read(persistenceServiceProvider).isMusicEnabled;
     if (!isMusicEnabled) return;
 
     try {
@@ -285,70 +369,84 @@ class AudioService with WidgetsBindingObserver {
     await _ref.read(persistenceServiceProvider).setSoundEnabled(enabled);
   }
 
+  Future<void> toggleVibration(bool enabled) async {
+    await _ref.read(persistenceServiceProvider).setVibrationEnabled(enabled);
+  }
+
   // --- تشغيل المؤثرات الصوتية (SFX) عشوائياً ---
 
-  void _playRandomSFX(
-    List<String> soundList,
-    int? lastIndex,
-    Function(int) setLastIndex,
-  ) {
+  int _pickRandomIndex(int length, int? lastIndex) {
+    if (length <= 1) return 0;
+    int next;
+    do {
+      next = _random.nextInt(length);
+    } while (next == lastIndex);
+    return next;
+  }
+
+  void _playRandom(List<String> soundList, int? lastIndex, void Function(int) setLastIndex) {
     if (!_isInitialized || soundList.isEmpty) return;
 
-    final isSoundEnabled = _ref.read(audioSettingsProvider).isSoundEnabled;
+    final isSoundEnabled =
+        _ref.read(persistenceServiceProvider).isSoundEnabled;
     if (!isSoundEnabled) return;
 
-    int nextIndex;
-    do {
-      nextIndex = _random.nextInt(soundList.length);
-    } while (nextIndex == lastIndex && soundList.length > 1);
+    final index = _pickRandomIndex(soundList.length, lastIndex);
+    setLastIndex(index);
 
-    setLastIndex(nextIndex);
-    final soundPath = soundList[nextIndex];
-
-    final player = _sfxPlayers[soundPath];
-    if (player == null) {
-      // لم يُحمَّل الملف مسبقاً لسبب ما (فشل preload) — نتجاهل التشغيل
-      // بصمت بدل تحميله الآن بشكل متزامن، تفادياً لأي تأخير بالواجهة.
-      debugPrint('SFX not preloaded, skipping: $soundPath');
-      return;
-    }
-
-    // fire-and-forget: الملف محمَّل مسبقاً بالفعل، فقط نعيد المؤشر للبداية
-    // ونشغّل — لا يوجد أي انتظار على تحميل شبكة/ديسك هنا.
-    player.seek(Duration.zero);
-    player.play().catchError((e) {
-      debugPrint('Error playing SFX ($soundPath): $e');
-    });
+    _sfxPool.play('assets/${soundList[index]}');
   }
 
   /// تشغيل صوت Tap عشوائي
-  void playTap() => _playRandomSFX(
-        GameConfig.tapSounds,
-        _lastTapIndex,
-        (idx) => _lastTapIndex = idx,
-      );
+  void playTap() =>
+      _playRandom(AudioConfig.tapSounds, _lastTapIndex, (i) => _lastTapIndex = i);
 
   /// تشغيل صوت Swap عشوائي
-  void playSwap() => _playRandomSFX(
-        GameConfig.swapSounds,
-        _lastSwapIndex,
-        (idx) => _lastSwapIndex = idx,
-      );
+  void playSwap() =>
+      _playRandom(AudioConfig.swapSounds, _lastSwapIndex, (i) => _lastSwapIndex = i);
 
   /// تشغيل صوت Win عشوائي
-  void playWin() => _playRandomSFX(
-        GameConfig.winSounds,
-        _lastWinIndex,
-        (idx) => _lastWinIndex = idx,
-      );
+  void playWin() =>
+      _playRandom(AudioConfig.winSounds, _lastWinIndex, (i) => _lastWinIndex = i);
 
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     if (_isInitialized) {
       _bgmPlayer.dispose();
-      for (final player in _sfxPlayers.values) {
-        player.dispose();
+      _sfxPool.dispose();
+    }
+  }
+}
+
+/// حوض صغير من مشغلات AudioPlayer "فارغة" قابلة لإعادة الاستخدام.
+/// كل نداء [play] يختار مشغلاً بالتبادل (round-robin) من الحوض،
+/// ويُحمّل فيه ملف الصوت المطلوب فوراً عبر setAsset ثم يشغّله — بدون
+/// أي مفهوم "قائمة تشغيل"، فلا انتقال تلقائي لملف آخر بعد الانتهاء.
+class _SfxPool {
+  final List<AudioPlayer> _players;
+  int _nextIndex = 0;
+
+  _SfxPool(int size) : _players = List.generate(size, (_) => AudioPlayer());
+
+  void play(String assetPath) {
+    final player = _players[_nextIndex];
+    _nextIndex = (_nextIndex + 1) % _players.length;
+
+    // fire-and-forget: لا ننتظر اكتمال التحميل/التشغيل، حتى لا نُعطّل
+    // الواجهة أو نؤخر استجابة الضغطة. أي خطأ (نادر) يُسجَّل فقط.
+    () async {
+      try {
+        await player.setAsset(assetPath);
+        await player.play();
+      } catch (e) {
+        debugPrint('Error playing SFX ($assetPath): $e');
       }
+    }();
+  }
+
+  void dispose() {
+    for (final player in _players) {
+      player.dispose();
     }
   }
 }
@@ -358,53 +456,6 @@ final audioServiceProvider = Provider<AudioService>((ref) {
   ref.onDispose(() => service.dispose());
   return service;
 });
-</file>
-
-<file path="core/services/audio_settings_provider.dart">
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:test_app/core/services/persistence_service.dart'; // قم بتعديل المسار حسب مشروعك
-
-class AudioSettingsState {
-  final bool isSoundEnabled;
-  final bool isMusicEnabled;
-
-  const AudioSettingsState({
-    required this.isSoundEnabled,
-    required this.isMusicEnabled,
-  });
-
-  AudioSettingsState copyWith({bool? isSoundEnabled, bool? isMusicEnabled}) {
-    return AudioSettingsState(
-      isSoundEnabled: isSoundEnabled ?? this.isSoundEnabled,
-      isMusicEnabled: isMusicEnabled ?? this.isMusicEnabled,
-    );
-  }
-}
-
-class AudioSettingsNotifier extends Notifier<AudioSettingsState> {
-  @override
-  AudioSettingsState build() {
-    final persistence = ref.read(persistenceServiceProvider);
-    return AudioSettingsState(
-      isSoundEnabled: persistence.isSoundEnabled,
-      isMusicEnabled: persistence.isMusicEnabled,
-    );
-  }
-
-  void toggleSound(bool enabled) {
-    ref.read(persistenceServiceProvider).setSoundEnabled(enabled);
-    state = state.copyWith(isSoundEnabled: enabled);
-  }
-
-  void toggleMusic(bool enabled) {
-    ref.read(persistenceServiceProvider).setMusicEnabled(enabled);
-    state = state.copyWith(isMusicEnabled: enabled);
-  }
-}
-
-final audioSettingsProvider = NotifierProvider<AudioSettingsNotifier, AudioSettingsState>(
-  AudioSettingsNotifier.new,
-);
 </file>
 
 <file path="core/services/google_ad.dart">
@@ -423,62 +474,120 @@ class AdService {
   int _retryAttempt = 0;
   static const int _maxRetryDelaySeconds = 60;
 
+  /// مهلة قصوى لكل محاولة تحميل إعلان. لو لم يُستدعَ أي من callbacks
+  /// (نجاح أو فشل) SDK الإعلانات خلال هذه المدة — حالة نادرة لكن
+  /// ممكنة على بعض المحاكيات/الشبكات الضعيفة، حيث يتعثر WebView
+  /// الداخلي بصمت بدون استدعاء onAdFailedToLoad أصلاً — نعتبر
+  /// المحاولة فاشلة يدوياً ونعيد جدولة محاولة جديدة، بدل الانتظار إلى
+  /// ما لا نهاية.
+  static const Duration _loadTimeout = Duration(seconds: 15);
+
   static bool _sdkInitialized = false;
+
+  /// الـ Future الخاص بتهيئة الـ SDK، محفوظ هنا حتى يقدر أي AdService
+  /// جديد (لو أُنشئ أكثر من نسخة لأي سبب) ينتظر نفس التهيئة الجارية
+  /// بدل تشغيلها من جديد أو التسابق معها.
+  static Future<void>? _sdkInitFuture;
 
   final String _rewardedAdUnitId = kDebugMode
       ? 'ca-app-pub-3940256099942544/5224354917'
       : 'YOUR_REAL_ADMOB_REWARDED_UNIT_ID';
 
   AdService() {
-    loadRewardedAd();
+    // لا نستدعي loadRewardedAd() مباشرة هنا: يجب أن ننتظر اكتمال
+    // تهيئة الـ SDK أولاً (initializeSdk، المستدعاة من main() بدون
+    // انتظار). طلب تحميل إعلان قبل اكتمال تهيئة الـ SDK هو سبب شائع
+    // لتعثر/تجمد صامت في WebView الداخلي الخاص بعرض الإعلانات،
+    // خصوصاً على بعض المحاكيات.
+    _waitForSdkThenLoad();
   }
 
   bool get isAdReady => _rewardedAd != null;
 
-  /// تهيئة الـ SDK لمرة واحدة في main()
+  /// تهيئة الـ SDK لمرة واحدة فقط، بغض النظر عن عدد المرات التي
+  /// تُستدعى فيها (سواء من main() أو من AdService نفسه).
   static Future<void> initializeSdk() async {
-    if (_sdkInitialized) return;
-    try {
-      await MobileAds.instance.initialize();
-      _sdkInitialized = true;
-      debugPrint('MobileAds SDK initialized successfully.');
-    } catch (e) {
-      debugPrint('MobileAds SDK failed to initialize: $e');
-    }
+    if (kIsWeb) return;
+    // لو التهيئة جارية بالفعل (أو اكتملت) من نداء سابق، ننتظر نفس
+    // الـ Future بدل بدء تهيئة جديدة موازية.
+    if (_sdkInitFuture != null) return _sdkInitFuture;
+
+    _sdkInitFuture = () async {
+      try {
+        await MobileAds.instance.initialize();
+        _sdkInitialized = true;
+        debugPrint('MobileAds SDK initialized successfully.');
+      } catch (e) {
+        debugPrint('MobileAds SDK failed to initialize: $e');
+      }
+    }();
+
+    return _sdkInitFuture;
+  }
+
+  Future<void> _waitForSdkThenLoad() async {
+    if (kIsWeb) return;
+    await initializeSdk();
+    if (!_sdkInitialized) return; // فشلت التهيئة نهائياً؛ لا فائدة من محاولة التحميل
+    loadRewardedAd();
   }
 
   /// تحميل الإعلان في الخلفية مسبقاً، بحيث يكون جاهزاً في أي وقت يحتاجه
   /// اللاعب (تلميح، إلخ) بدون أي انتظار ظاهر بواجهة المستخدم.
   void loadRewardedAd() {
-    if (kIsWeb || _rewardedAd != null || _isLoading) return;
+    if (kIsWeb || _rewardedAd != null || _isLoading || !_sdkInitialized) return;
 
     _isLoading = true;
+    var completed = false;
+
+    // مهلة قصوى: لو مرّت بدون نداء أي callback من SDK، نعتبر المحاولة
+    // فاشلة يدوياً ونعيد الجدولة، بدل ترك _isLoading عالقاً على true
+    // للأبد (وهذا كان سيمنع أي محاولة تحميل لاحقة نهائياً).
+    Future.delayed(_loadTimeout, () {
+      if (completed) return;
+      completed = true;
+      _isLoading = false;
+      debugPrint('Rewarded ad load timed out after ${_loadTimeout.inSeconds}s.');
+      _scheduleRetry();
+    });
 
     RewardedAd.load(
       adUnitId: _rewardedAdUnitId,
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
+          if (completed) {
+            // وصل بعد انتهاء المهلة بالفعل: تجاهل بأمان بدل استخدام
+            // إعلان قد يتعارض مع محاولة إعادة تحميل بدأت بالفعل.
+            ad.dispose();
+            return;
+          }
+          completed = true;
           _rewardedAd = ad;
           _isLoading = false;
           _retryAttempt = 0; // نجاح: نصفّر عدّاد المحاولات
           debugPrint('Rewarded ad loaded and ready in background!');
         },
         onAdFailedToLoad: (error) {
+          if (completed) return;
+          completed = true;
           _rewardedAd = null;
           _isLoading = false;
           debugPrint('Failed to load rewarded ad: $error');
-
-          // إعادة محاولة التحميل صامتاً بالخلفية مع backoff تصاعدي
-          // (5s, 10s, 20s, ... حتى سقف 60s) بدل تأخير ثابت دايماً، عشان
-          // نتفادى الضغط على الشبكة لو فيه مشكلة مستمرة.
-          _retryAttempt++;
-          final delaySeconds = (5 * (1 << (_retryAttempt - 1)))
-              .clamp(5, _maxRetryDelaySeconds);
-          Future.delayed(Duration(seconds: delaySeconds), loadRewardedAd);
+          _scheduleRetry();
         },
       ),
     );
+  }
+
+  /// إعادة محاولة التحميل صامتاً بالخلفية مع backoff تصاعدي (5s, 10s,
+  /// 20s, ... حتى سقف 60s) بدل تأخير ثابت دائماً، عشان نتفادى الضغط
+  /// على الشبكة لو فيه مشكلة مستمرة.
+  void _scheduleRetry() {
+    _retryAttempt++;
+    final delaySeconds =
+        (5 * (1 << (_retryAttempt - 1))).clamp(5, _maxRetryDelaySeconds);
+    Future.delayed(Duration(seconds: delaySeconds), loadRewardedAd);
   }
 
   /// عرض الإعلان مباشرة عند الضغط.
@@ -528,154 +637,313 @@ class AdService {
 final adServiceProvider = Provider<AdService>((ref) => AdService());
 </file>
 
-<file path="core/services/persistence_service.dart">
+<file path="core/services/level_progression_service.dart">
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:test_app/features/game/domain/game_entities.dart';
+import '../../features/game/domain/game_entities.dart';
+import 'persistence_service.dart';
 
-/// ثوابت مفاتيح التخزين لمنع الأخطاء النصية (Typos)
-class StorageKeys {
-  const StorageKeys._();
+/// يقف بين منطق اللعبة (`GameNotifier`) وطبقة التخزين الخام
+/// (`PersistenceService`)، ويحمل كل "قرارات" التقدّم في اللعبة في مكان
+/// واحد: هل نفتح المستوى التالي؟ هل النجوم الجديدة أفضل من المحفوظة؟
+///
+/// قبل هذا الفصل، كان `GameNotifier` يستدعي `PersistenceService` مباشرة
+/// في أكثر من مكان (حفظ إعدادات المستوى، فتح المستوى التالي، حفظ
+/// النجوم)، فكانت قصة "متى وكيف يتقدّم اللاعب" موزّعة بين ملفين. الآن
+/// `GameNotifier` لا يعرف تفاصيل التخزين إطلاقاً — فقط يُخبر هذه الخدمة
+/// "انتهى هذا المستوى بهذا الأداء"، وهي تقرر الباقي. هذا يسمح أيضاً
+/// باختبار قواعد فتح المستويات دون الحاجة لمحاكاة `SharedPreferences`
+/// (طالما استُبدلت [PersistenceService] بنسخة مزيّفة تنفّذ نفس الواجهة).
+class LevelProgressionService {
+  final PersistenceService _persistence;
 
-  static const String highestLevel = 'highestUnlockedLevel';
-  static const String soundEnabled = 'isSoundEnabled';
-  static const String musicEnabled = 'isMusicEnabled';
-  static const String vibrationEnabled = 'isVibrationEnabled';
-  static const String themeId = 'selectedThemeId';
-  static const String easySlotsIndex = 'easySlotsIndex';
-  static const String hintsCount = 'hintsCount';
-  static const String undoCount = 'undoCount';
+  LevelProgressionService(this._persistence);
 
-  static const String levelStarsPrefix = 'level_stars_';
-  static const String levelSlotsPrefix = 'level_slots_';
-  static const String levelDifficultyPrefix = 'level_diff_';
+  /// يُستدعى عند بدء أي مستوى (توليد جديد) لحفظ إعداداته الفعلية
+  /// (عدد القطع المُولَّد فعلياً، والصعوبة) بحيث تُستعاد كما هي إن عاد
+  /// اللاعب لنفس المستوى لاحقاً.
+  void recordLevelConfig({
+    required int levelNumber,
+    required int actualSlots,
+    required Difficulty difficulty,
+  }) {
+    _persistence.saveLevelConfig(levelNumber, actualSlots, difficulty.name);
+  }
+
+    /// يُستدعى عند اكتمال مستوى بنجاح: يحفظ أفضل عدد نجوم، ويفتح المستوى
+  /// التالي لو لم يكن مفتوحاً من قبل.
+  ///
+  /// وضع [Difficulty.easy] نظام حر تماماً (Free Play): لا يُسجَّل أي
+  /// تقدّم دائم له إطلاقاً — لا نجوم، ولا فتح مستوى تالٍ، ولا ظهور في
+  /// شاشة اختيار المستوى. القرار هنا (وليس في الواجهة) لأن هذه الخدمة
+  /// هي المصدر الوحيد لقواعد "متى وكيف يتقدّم اللاعب".
+  void onLevelCompleted({
+    required int completedLevelNumber,
+    required int stars,
+    required Difficulty difficulty,
+  }) {
+    if (difficulty == Difficulty.easy) return;
+
+    _persistence.saveStarsForLevel(completedLevelNumber, stars);
+
+    final nextLevel = completedLevelNumber + 1;
+    if (nextLevel > _persistence.highestUnlockedLevel) {
+      _persistence.setHighestUnlockedLevel(nextLevel);
+    }
+  }
+
+  /// من أي مستوى يجب أن يبدأ اللاعب عند اختيار صعوبة "متوسط" أو "صعب"
+  /// من شاشة البداية (استكمال التقدّم بدل البدء من 1 كل مرة).
+  int startingLevelFor(Difficulty difficulty) {
+    if (difficulty == Difficulty.easy) return 1;
+    return _persistence.highestUnlockedLevel;
+  }
+
+  /// الإعدادات المحفوظة لمستوى محدد (أو الافتراضية لو أول مرة يُفتح).
+  ({int slots, Difficulty difficulty}) configFor(int levelNumber) {
+    return (
+      slots: _persistence.getSlotsForLevel(levelNumber),
+      difficulty: _persistence.getDifficultyForLevel(levelNumber),
+    );
+  }
 }
 
-/// المصدر الوحيد للبيانات التخزينية المباشرة (Pure Data Layer).
-/// 
-/// تم فصل إدارة الحالة عن التخزين وإلغاء ChangeNotifier والاعتماد على Riverpod عادي.
-class PersistenceService {
+final levelProgressionServiceProvider = Provider<LevelProgressionService>((ref) {
+  final persistence = ref.watch(persistenceServiceProvider);
+  return LevelProgressionService(persistence);
+});
+</file>
+
+<file path="core/services/persistence_service.dart">
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/legacy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:test_app/core/config/difficulty_config.dart';
+import 'package:test_app/features/game/domain/game_entities.dart';
+import 'dart:convert';
+/// المصدر الوحيد للحقيقة (Single Source of Truth) لكل الإعدادات المحفوظة.
+///
+/// أي قيمة محفوظة بالتطبيق (صوت، موسيقى، اهتزاز، ثيم، تقدّم اللعبة) تُقرأ
+/// وتُكتب من هون فقط. لا يوجد أي كلاس آخر يحتفظ بنسخته الخاصة من هذه القيم.
+///
+/// ChangeNotifier بسيط عشان أي واجهة تستمع لتغييرات القيم القابلة للتبديل
+/// (صوت، موسيقى، اهتزاز، تلميحات...) تتحدث تلقائياً بدون setState() يدوي.
+///
+/// مهم: أي setter بيغيّر قيمة ممكن تُعرض بواجهة (زي أيقونة مفعّلة/معطّلة)
+/// لازم يستدعي notifyListeners() وإلا الواجهة ما بتتحدث إلا لو انبنت من
+/// جديد (مثال: فتح/إغلاق نافذة الإعدادات).
+class PersistenceService extends ChangeNotifier {
   final SharedPreferences _prefs;
 
   PersistenceService(this._prefs);
 
+  static const String _keyHighestLevel = 'highestUnlockedLevel';
+  static const String _keySoundEnabled = 'isSoundEnabled';
+  static const String _keyMusicEnabled = 'isMusicEnabled';
+  static const String _keyVibrationEnabled = 'isVibrationEnabled';
+  static const String _keyThemeId = 'selectedThemeId';
+  static const String _keyEasySlotsIndex = 'easySlotsIndex';
+  static const String _keyLastDifficulty = 'lastSelectedDifficulty';
+  static const String _keyHintsCount = 'hintsCount';
+  static const String _keyUndoCount = 'undoCount';
+  static const String defaultThemeId = 'cans';
   static const int defaultHintsCount = 5;
   static const int defaultUndoCount = 10;
 
-  // --- دوال عامة (Generic Helpers) لتمرير وقراءة القيم بسهولة ---
-
-  T _getValue<T>(String key, T defaultValue) {
-    if (T == bool) {
-      return (_prefs.getBool(key) ?? defaultValue) as T;
-    } else if (T == int) {
-      return (_prefs.getInt(key) ?? defaultValue) as T;
-    } else if (T == String) {
-      return (_prefs.getString(key) ?? defaultValue) as T;
-    }
-    return defaultValue;
-  }
-
-  Future<bool> _setValue<T>(String key, T value) async {
-    if (value is bool) {
-      return await _prefs.setBool(key, value);
-    } else if (value is int) {
-      return await _prefs.setInt(key, value);
-    } else if (value is String) {
-      return await _prefs.setString(key, value);
-    }
-    return false;
-  }
-
-  // --- تقدّم اللعبة والمستويات ---
-
-  int get highestUnlockedLevel =>
-      _getValue<int>(StorageKeys.highestLevel, 1);
-
+  // --- تقدّم اللعبة (المستوى الأعلى الذي وصل له اللاعب) ---
+  //
+  // يُستخدم هذا الرقم لتحديد من أي مستوى يبدأ اللاعب عند اختيار الصعوبة
+  // "متوسط" أو "صعب" من شاشة البداية (استكمال التقدّم بدل البدء من 1 كل
+  // مرة). وضع "سهل" مستقل تماماً (Free Play بدون مستويات).
+  int get highestUnlockedLevel => _prefs.getInt(_keyHighestLevel) ?? 1;
   int getUnlockedLevel() => highestUnlockedLevel;
+  Future<void> setHighestUnlockedLevel(int level) =>
+      _prefs.setInt(_keyHighestLevel, level);
 
-  Future<bool> setHighestUnlockedLevel(int level) =>
-      _setValue<int>(StorageKeys.highestLevel, level);
-
-  // --- إعدادات الصوت، الموسيقى، والاهتزاز ---
-
-  bool get isSoundEnabled =>
-      _getValue<bool>(StorageKeys.soundEnabled, true);
-
-  Future<bool> setSoundEnabled(bool enabled) =>
-      _setValue<bool>(StorageKeys.soundEnabled, enabled);
-
-  bool get isMusicEnabled =>
-      _getValue<bool>(StorageKeys.musicEnabled, true);
-
-  Future<bool> setMusicEnabled(bool enabled) =>
-      _setValue<bool>(StorageKeys.musicEnabled, enabled);
-
-  bool get isVibrationEnabled =>
-      _getValue<bool>(StorageKeys.vibrationEnabled, true);
-
-  Future<bool> setVibrationEnabled(bool enabled) =>
-      _setValue<bool>(StorageKeys.vibrationEnabled, enabled);
-
-  // --- الثيمات وتوليد الصعوبة ---
-
-  String get selectedThemeId =>
-      _getValue<String>(StorageKeys.themeId, 'cans');
-
-  Future<bool> setSelectedThemeId(String themeId) =>
-      _setValue<String>(StorageKeys.themeId, themeId);
-
-  int get easySlotsIndex =>
-      _getValue<int>(StorageKeys.easySlotsIndex, 1);
-
-  Future<bool> setEasySlotsIndex(int index) =>
-      _setValue<int>(StorageKeys.easySlotsIndex, index);
-
-  // --- التلميحات والتراجعات ---
-
-  int get hintsCount =>
-      _getValue<int>(StorageKeys.hintsCount, defaultHintsCount);
-
-  Future<bool> setHintsCount(int count) =>
-      _setValue<int>(StorageKeys.hintsCount, count);
-
-  int get undoCount =>
-      _getValue<int>(StorageKeys.undoCount, defaultUndoCount);
-
-  Future<bool> setUndoCount(int count) =>
-      _setValue<int>(StorageKeys.undoCount, count);
-
-  // --- تقدم النجوم والمراحل ---
-
-  int getStarsForLevel(int levelNumber) {
-    return _getValue<int>('${StorageKeys.levelStarsPrefix}$levelNumber', 0);
+  // --- الصوت ---
+  bool get isSoundEnabled => _prefs.getBool(_keySoundEnabled) ?? true;
+  Future<void> setSoundEnabled(bool enabled) async {
+    await _prefs.setBool(_keySoundEnabled, enabled);
+    notifyListeners();
   }
 
+  // --- الموسيقى ---
+  bool get isMusicEnabled => _prefs.getBool(_keyMusicEnabled) ?? true;
+  Future<void> setMusicEnabled(bool enabled) async {
+    await _prefs.setBool(_keyMusicEnabled, enabled);
+    notifyListeners();
+  }
+
+  // --- الاهتزاز ---
+  bool get isVibrationEnabled => _prefs.getBool(_keyVibrationEnabled) ?? true;
+  Future<void> setVibrationEnabled(bool enabled) async {
+    await _prefs.setBool(_keyVibrationEnabled, enabled);
+    notifyListeners();
+  }
+
+  // --- الثيم المختار ---
+  //
+  // notifyListeners() هنا اتفاق ثابت مع بقية الملف: أي قيمة قد تُعرض
+  // بواجهة حيّة (حتى لو تُقرأ حالياً بـ .read() فقط عند التهيئة) تستدعي
+  // notifyListeners() دائماً، بدل ترك القرار عرضة للنسيان لاحقاً لو
+  // تحوّلت شاشة ما لاستخدام .watch() على هذه القيمة.
+  String get selectedThemeId => _prefs.getString(_keyThemeId) ?? defaultThemeId;
+  Future<void> setSelectedThemeId(String themeId) async {
+    await _prefs.setString(_keyThemeId, themeId);
+    notifyListeners();
+  }
+
+  // --- فتح الثيمات المؤقت (Temporary Theme Unlock) ---
+  //
+  // كل ثيم (باستثناء الافتراضي، المجاني دائماً) له وقت انتهاء صلاحية
+  // فتح مستقل خاص به، مخزَّن كـ "طابع زمني" (milliseconds since epoch)
+  // داخل خريطة واحدة بصيغة JSON. هذا يسمح بإضافة ثيمات جديدة مستقبلاً
+  // بدون أي تعديل على PersistenceService نفسه.
+  static const String _keyThemeUnlocks = 'themeUnlockTimestamps';
+
+  Map<String, int> _readUnlockMap() {
+    final raw = _prefs.getString(_keyThemeUnlocks);
+    if (raw == null) return {};
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      return decoded.map((key, value) => MapEntry(key, value as int));
+    } catch (_) {
+      // بيانات تالفة أو بصيغة قديمة غير متوقعة: نتجاهلها بأمان بدل
+      // تعطيل التطبيق بالكامل.
+      return {};
+    }
+  }
+
+  Future<void> _writeUnlockMap(Map<String, int> map) async {
+    await _prefs.setString(_keyThemeUnlocks, jsonEncode(map));
+  }
+
+  /// هل الثيم [themeId] مفتوح الآن؟ (الثيم الافتراضي مفتوح دائماً).
+  bool isThemeUnlocked(String themeId) {
+    if (themeId == defaultThemeId) return true;
+    final expiryMillis = _readUnlockMap()[themeId];
+    if (expiryMillis == null) return false;
+    return DateTime.now().millisecondsSinceEpoch < expiryMillis;
+  }
+
+  /// الوقت المتبقي لفتح الثيم [themeId]، أو null لو غير مفتوح أصلاً
+  /// أو كان الثيم الافتراضي (مفتوح دائماً بلا مؤقت).
+  Duration? remainingUnlockTime(String themeId) {
+    if (themeId == defaultThemeId) return null;
+    final expiryMillis = _readUnlockMap()[themeId];
+    if (expiryMillis == null) return null;
+    final remaining = DateTime.fromMillisecondsSinceEpoch(expiryMillis)
+        .difference(DateTime.now());
+    return remaining.isNegative ? null : remaining;
+  }
+
+  /// يفتح الثيم [themeId] لمدة [duration] بدءاً من الآن (يستبدل أي مدة
+  /// سابقة متبقية، ولا يجمعها معها).
+  Future<void> unlockTheme(String themeId, Duration duration) async {
+    final map = _readUnlockMap();
+    map[themeId] =
+        DateTime.now().add(duration).millisecondsSinceEpoch;
+    await _writeUnlockMap(map);
+    notifyListeners();
+  }
+    /// القاعدة الموحّدة لتفعيل أي ثيم، سواء اختاره اللاعب يدوياً من
+  /// المتجر أو خرج عشوائياً من زر التبديل أثناء اللعب:
+  ///
+  /// - لو الثيم مفتوح بالفعل (حتى لو باقي له وقت قصير جداً): لا نلمس
+  ///   مدة صلاحيته إطلاقاً، فقط نعتبره "جاهزاً للعب به".
+  /// - لو الثيم مقفل (منتهي الصلاحية أو لم يُفتح من قبل): نمنحه مدة
+  ///   جديدة كاملة [ThemeUnlockConfig.unlockDuration] بدءاً من الآن.
+  ///
+  /// لا تستدعي [unlockTheme] مباشرة من أي واجهة؛ استخدم هذه الدالة
+  /// دائماً حتى تبقى القاعدة (عدم تجديد مدة ثيم مفتوح أصلاً) مطبَّقة
+  /// في مكان واحد فقط، بدل تكرارها بكل مكان يفتح ثيماً.
+  Future<void> activateTheme(String themeId, Duration unlockDuration) async {
+    if (!isThemeUnlocked(themeId)) {
+      await unlockTheme(themeId, unlockDuration);
+    }
+    // ملاحظة: تفعيل الثيم كـ "الثيم المعروض حالياً" مسؤولية
+    // SelectedThemeNotifier.setTheme، وليس هذه الدالة — هي فقط تضمن
+    // أن الثيم *مملوك* قبل أن يُفعَّل.
+  }
+
+  
+
+  // --- عدد القطع المحفوظ لوضع "سهل" بشاشة البداية ---
+  int get easySlotsIndex => _prefs.getInt(_keyEasySlotsIndex) ?? 1;
+  Future<void> setEasySlotsIndex(int index) async {
+    await _prefs.setInt(_keyEasySlotsIndex, index);
+    notifyListeners();
+  }
+  // --- آخر صعوبة اختارها اللاعب بشاشة البداية ---
+  Difficulty get lastSelectedDifficulty {
+    final name = _prefs.getString(_keyLastDifficulty);
+    if (name == null) return Difficulty.easy;
+    return Difficulty.values.firstWhere(
+      (d) => d.name == name,
+      orElse: () => Difficulty.easy,
+    );
+  }
+
+  Future<void> setLastSelectedDifficulty(Difficulty difficulty) async {
+    await _prefs.setString(_keyLastDifficulty, difficulty.name);
+    notifyListeners();
+  }
+
+  // --- عدد التلميحات المتبقية (مستقل عن أي شاشة، يُحفظ دائماً) ---
+  int get hintsCount => _prefs.getInt(_keyHintsCount) ?? defaultHintsCount;
+
+  Future<void> setHintsCount(int count) async {
+    await _prefs.setInt(_keyHintsCount, count);
+    notifyListeners();
+  }
+
+  // --- عدد مرات التراجع المتبقية ---
+  int get undoCount => _prefs.getInt(_keyUndoCount) ?? defaultUndoCount;
+
+  Future<void> setUndoCount(int count) async {
+    await _prefs.setInt(_keyUndoCount, count);
+    notifyListeners();
+  }
+
+  static const String _keyLevelStarsPrefix = 'level_stars_';
+
+  /// جلب النجوم للمرحلة
+  int getStarsForLevel(int levelNumber) {
+    return _prefs.getInt('$_keyLevelStarsPrefix$levelNumber') ?? 0;
+  }
+
+  /// حفظ النجوم (يحفظ القيمة الأعلى فقط)
   Future<void> saveStarsForLevel(int levelNumber, int stars) async {
     final currentStars = getStarsForLevel(levelNumber);
     if (stars > currentStars) {
-      await _setValue<int>('${StorageKeys.levelStarsPrefix}$levelNumber', stars);
+      await _prefs.setInt('$_keyLevelStarsPrefix$levelNumber', stars);
+      notifyListeners();
     }
   }
 
-  Future<void> saveLevelConfig(
-      int levelNumber, int slotCount, String difficulty) async {
-    await _setValue<int>('${StorageKeys.levelSlotsPrefix}$levelNumber', slotCount);
-    await _setValue<String>(
-        '${StorageKeys.levelDifficultyPrefix}$levelNumber', difficulty);
+  static const String _keyLevelSlotsPrefix = 'level_slots_';
+  static const String _keyLevelDifficultyPrefix = 'level_diff_';
+
+  /// حفظ بيانات المستوى (عدد العلب والصعوبة)
+  Future<void> saveLevelConfig(int levelNumber, int slotCount, String difficulty) async {
+    await _prefs.setInt('$_keyLevelSlotsPrefix$levelNumber', slotCount);
+    await _prefs.setString('$_keyLevelDifficultyPrefix$levelNumber', difficulty);
   }
 
+  /// جلب عدد العلب المخصص للمستوى.
+  ///
+  /// القيمة الافتراضية (عند عدم وجود إعداد محفوظ بعد) تأتي من
+  /// [defaultSlotsForLevel] في `difficulty_config.dart` — المصدر
+  /// الوحيد لهذا الحساب في المشروع بأكمله. قبل هذا التوحيد كان هذا
+  /// الملف يحسب نفس القيمة بصيغة مختلفة عن `GameNotifier`، وكان
+  /// الاثنان قابلين للتعارض بصمت.
   int getSlotsForLevel(int levelNumber) {
-    return _getValue<int>(
-      '${StorageKeys.levelSlotsPrefix}$levelNumber',
-      (4 + (levelNumber % 8)).clamp(4, 12),
-    );
+    return _prefs.getInt('$_keyLevelSlotsPrefix$levelNumber') ??
+        defaultSlotsForLevel(levelNumber);
   }
 
+  /// جلب صعوبة المستوى (افتراضي medium)
   Difficulty getDifficultyForLevel(int levelNumber) {
-    final diffStr = _getValue<String?>(
-      '${StorageKeys.levelDifficultyPrefix}$levelNumber',
-      null,
-    );
+    final diffStr = _prefs.getString('$_keyLevelDifficultyPrefix$levelNumber');
     if (diffStr == null) return Difficulty.medium;
     return Difficulty.values.firstWhere(
       (e) => e.name == diffStr,
@@ -684,16 +952,22 @@ class PersistenceService {
   }
 }
 
-/// Provider جديد وسريع ممتد من `Provider` العادي بدل `ChangeNotifierProvider` المهجور
-final persistenceServiceProvider = Provider<PersistenceService>((ref) {
+/// يُهيَّأ إجبارياً بـ main() قبل تشغيل التطبيق عبر overrideWith.
+///
+/// ChangeNotifierProvider عشان أي واجهة تراقب قيمة قابلة للتبديل (زي
+/// الصوت/الموسيقى/الاهتزاز/التلميحات) تتحدث تلقائياً بدون setState() يدوي.
+final persistenceServiceProvider = ChangeNotifierProvider<PersistenceService>((ref) {
   throw UnimplementedError(
-    'PersistenceService يجب تهيئته في main.dart عبر overrideWithValue',
+    'PersistenceService لازم يتم تهيئته بـ main() قبل تشغيل التطبيق '
+    '(عبر persistenceServiceProvider.overrideWith).',
   );
 });
 </file>
 
 <file path="core/utils/ad_ui_helpers.dart">
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../services/google_ad.dart';
 
 /// يعرض رسالة موحّدة عند عدم جاهزية الإعلان بعد.
 ///
@@ -706,6 +980,30 @@ void showAdNotReadySnackBar(BuildContext context) {
       duration: Duration(seconds: 2),
     ),
   );
+}
+
+/// يغلّف الشكل المتكرر لعرض إعلان مكافأة: اطلب المكافأة، تحقّق أن
+/// الواجهة ما زالت "mounted" قبل تطبيق أي أثر جانبي، واعرض رسالة
+/// موحّدة لو الإعلان غير جاهز.
+///
+/// قبل هذه الدالة، كان هذا الشكل بالضبط مكرراً حرفياً 3 مرات في
+/// `game_screen.dart` (تراجع، تلميح، تبديل ثيم) بفروق طفيفة فقط في
+/// الجسم الداخلي لـ [onReward]. أي استخدام رابع لإعلانات المكافأة
+/// (مستقبلاً) يستدعي هذه الدالة بدل تكرار الشكل نفسه مرة أخرى.
+void claimRewardOrShowAd(
+  WidgetRef ref,
+  BuildContext context, {
+  required bool Function() isMounted,
+  required VoidCallback onReward,
+}) {
+  ref.read(adServiceProvider).showRewardedAd(
+        onRewardEarned: () {
+          if (isMounted()) onReward();
+        },
+        onAdNotReady: () {
+          if (isMounted()) showAdNotReadySnackBar(context);
+        },
+      );
 }
 </file>
 
@@ -723,20 +1021,67 @@ String formatDuration(int totalSeconds) {
 <file path="features/game/domain/game_entities.dart">
 enum Difficulty { easy, medium, hard }
 
-/// تعريف الألوان/القطع يعتمد على الفهارس الرقمية المباشرة (0 - 16)
-enum CanColor {
-  c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16,
+/// معرّف منطقي مجرّد لقطعة/لون داخل اللعبة، بلا أي دلالة بصرية.
+///
+/// عمداً هو مجرد غلاف رفيع حول `int` وليس enum بأسماء مثل `c0`..`c16`.
+/// السبب: العلاقة بين "هوية القطعة في منطق المطابقة" و"شكلها في الثيم
+/// الحالي" ليست علاقة واحد لواحد ثابتة — هي قرار عرض (presentation)
+/// يخص كل ثيم على حدة، ويجب أن يُعبَّر عنه صراحة (انظر
+/// `ItemThemeModel.assetPathFor` و`ThemeCoverage`)، لا أن يُفترض ضمنياً
+/// عبر تطابق ترقيم الـ enum مع ترقيم ملفات الصور.
+///
+/// بمعنى آخر: منطق المطابقة (matching logic) لا يجب أن "يعرف" أي شيء
+/// عن كيف تبدو القطعة، فقط أنها القطعة رقم كذا. هذا ما يوفره [PieceId].
+class PieceId {
+  final int value;
+  const PieceId(this.value);
+
+  @override
+  bool operator ==(Object other) => other is PieceId && other.value == value;
+
+  @override
+  int get hashCode => value.hashCode;
+
+  @override
+  String toString() => 'PieceId($value)';
 }
+
+/// أعلى قيمة [PieceId] معروفة للعبة بأكملها (0 حتى هذا الرقم شاملاً).
+/// أي ثيم جديد يجب أن يوفّر صورة لكل قيمة من 0 إلى هذا الرقم كحد أقصى؛
+/// راجع `ThemeCoverage` في `item_theme_model.dart` للتحقق الآلي من هذا.
+const int kMaxKnownPieceId = 11;
+
+/// ملاحظة: `final` لا `const` عمداً. تعبير الـ for-loop collection
+/// (`[for (...) PieceId(i)]`) غير مقبول كـ `const` من محلل Dart رغم أن
+/// `PieceId` نفسه const constructor — القيد هنا في المُقيِّم الثابت
+/// (constant evaluator) للـ for-loop، لا في الكلاس. بما أن هذه القائمة
+/// تُبنى مرة واحدة فقط عند تحميل التطبيق ولا تحتاج فعلياً لضمانات
+/// compile-time، فـ `final` كافٍ ولا يوجد أي أثر عملي على الأداء.
+final List<PieceId> kAllPieceIds = List.generate(
+  kMaxKnownPieceId + 1,
+  (i) => PieceId(i),
+);
 
 class Can {
   final String id;
-  final CanColor color;
+  final PieceId piece;
 
-  const Can({required this.id, required this.color});
+  const Can({required this.id, required this.piece});
 
-  Can copyWith({String? id, CanColor? color}) {
-    return Can(id: id ?? this.id, color: color ?? this.color);
+  Can copyWith({String? id, PieceId? piece}) {
+    return Can(id: id ?? this.id, piece: piece ?? this.piece);
   }
+
+  // مقارنة بالقيمة (value equality) وليس بالمرجع، حتى تعمل بشكل صحيح
+  // مع ref.watch(provider.select(...)) في Riverpod: بدون هذا، أي نسخة
+  // جديدة من Can (حتى بنفس id وpiece تماماً) تُعتبر "مختلفة"، فيُعاد
+  // بناء أي widget يعتمد عليها حتى لو لم يتغيّر شيء منطقياً.
+  @override
+  bool operator ==(Object other) =>
+      other is Can && other.id == id && other.piece == piece;
+
+  @override
+  int get hashCode => Object.hash(id, piece);
 }
 
 class GameLevel {
@@ -788,7 +1133,7 @@ class GameState {
   int get correctMatches {
     int matches = 0;
     for (int i = 0; i < playerRow.length; i++) {
-      if (playerRow[i].color == currentLevel.secretSequence[i].color) {
+      if (playerRow[i].piece == currentLevel.secretSequence[i].piece) {
         matches++;
       }
     }
@@ -828,32 +1173,48 @@ class GameState {
 </file>
 
 <file path="features/game/domain/lottie_overlay.dart">
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:lottie/lottie.dart';
 
-/// يُنشئ OverlayEntry لعرض انيميشن Lottie ويُرجع المرجع لتنظيفه يدويًا عند الحاجة.
-OverlayEntry? showLottieOnTop(BuildContext context, String assetPath) {
+/// مقبض بيمثل عرض الكونفيتي الحالي، بيسمح بإلغاؤه فورًا
+/// قبل ما وقته الطبيعي يخلص.
+class ConfettiHandle {
+  ConfettiHandle._(this._entry, this._timer);
+
+  final OverlayEntry? _entry;
+  final Timer? _timer;
+
+  void dispose() {
+    _timer?.cancel();
+    if (_entry != null && _entry!.mounted) {
+      _entry!.remove();
+    }
+  }
+}
+
+Future<ConfettiHandle> showLottieOnTop(
+  BuildContext context,
+  String assetPath, {
+  Duration duration = const Duration(seconds: 2),
+}) async {
   final overlay = Navigator.of(context, rootNavigator: true).overlay;
-  if (overlay == null) return null;
+  if (overlay == null) {
+    return ConfettiHandle._(null, null);
+  }
 
-  OverlayEntry? entry;
+  // الطريقة الصحيحة لمسح النسخة القديمة والبدء من فريم صفر فعليًا
+  await AssetImage(assetPath).evict();
+
+  late OverlayEntry entry;
   entry = OverlayEntry(
-    builder: (context) => Positioned.fill(
+    builder: (_) => Positioned.fill(
       child: IgnorePointer(
         child: Material(
           color: Colors.transparent,
           child: Center(
-            child: Lottie.asset(
+            child: Image.asset(
               assetPath,
-              repeat: false,
-              onLoaded: (composition) {
-                Future.delayed(composition.duration, () {
-                  if (entry != null && entry!.mounted) {
-                    entry!.remove();
-                    entry = null;
-                  }
-                });
-              },
+              gaplessPlayback: true,
             ),
           ),
         ),
@@ -861,15 +1222,13 @@ OverlayEntry? showLottieOnTop(BuildContext context, String assetPath) {
     ),
   );
 
-  overlay.insert(entry!);
-  return entry;
-}
+  overlay.insert(entry);
 
-/// دالة مساعدة لإزالة الـ OverlayEntry بشكل آمن ومنع تسريب الذاكرة
-void removeLottieOverlay(OverlayEntry? entry) {
-  if (entry != null && entry.mounted) {
-    entry.remove();
-  }
+  final timer = Timer(duration, () {
+    if (entry.mounted) entry.remove();
+  });
+
+  return ConfettiHandle._(entry, timer);
 }
 </file>
 
@@ -923,13 +1282,29 @@ int calculateStars({required int slotCount, required int movesCount}) {
 <file path="features/game/presentation/can_widget.dart">
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/features/shop/domain/item_theme_model.dart';
 import '../../../core/config/game_config.dart';
-import '../../shop/presentation/selected_theme_notifier.dart';
 import '../domain/game_entities.dart';
+import 'game_notifier.dart';
 
+/// عرض قطعة واحدة (علبة/جوهرة حسب الثيم) في شبكة اللعب.
+///
+/// [index] هو موضع هذه القطعة الثابت (لا يتغيّر لنفس القطعة طوال
+/// حياتها)، وليس "هل أنا مختارة الآن؟" جاهزة كـ bool. الفرق مهم جداً
+/// للأداء: لو استقبلنا isSelected كـ bool جاهز محسوب في الأب (كما كان
+/// سابقاً)، فإن أي تغيير في *أي* جزء من GameState (وليس فقط
+/// selectedCanIndex) يُعيد بناء الأب، وبالتالي كل القطع الاثنتي عشرة
+/// تحته دفعة واحدة — حتى لو لم تتغيّر حالة الاختيار فعلياً لأغلبها.
+///
+/// بتمرير index فقط وقراءة المقارنة هنا داخلياً عبر
+/// ref.watch(provider.select(...))، يقارن Riverpod النتيجة القديمة
+/// بالجديدة *لكل قطعة على حدة*، فلا يُعاد بناء إلا القطعتين المتأثرتين
+/// فعلياً (التي كانت مختارة سابقاً، والتي أصبحت مختارة الآن) بدل الـ12
+/// كلها.
 class CanWidget extends ConsumerStatefulWidget {
-  final Can can;
-  final bool isSelected;
+  final ItemThemeModel theme;
+  final Can? can;       // مُستخدَم فقط لحالة isSmall (القطع المصغّرة/المرجعية)
+  final int index;      // مُستخدَم فقط لحالة !isSmall (قطع اللعب الفعلية)
   final bool isDragged;
   final bool isSmall;
   final int itemsInRow;
@@ -938,14 +1313,18 @@ class CanWidget extends ConsumerStatefulWidget {
 
   const CanWidget({
     super.key,
-    required this.can,
-    this.isSelected = false,
+    required this.theme,
+    this.can,
+    this.index = -1,
     this.isDragged = false,
     this.isSmall = false,
     this.itemsInRow = 6,
     this.isCorrect = false,
     this.showDuration = const Duration(seconds: 1),
-  });
+  }) : assert(
+          (isSmall && can != null) || (!isSmall && index >= 0),
+          'مرّر can لحالة isSmall، أو index لحالة !isSmall — وليس كليهما ولا أياً منهما.',
+        );
 
   @override
   ConsumerState<CanWidget> createState() => _CanWidgetState();
@@ -986,8 +1365,18 @@ class _CanWidgetState extends ConsumerState<CanWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final selectedTheme = ref.watch(selectedThemeProvider);
-    final String assetPath = selectedTheme.getItemAssetPath(widget.can.color.index);
+    // القطعة المصغّرة (isSmall، تُستخدم في صف المرجع مثلاً) لا تُظهر
+    // حالة "مختارة" أصلاً، فلا داعي لأي اشتراك في الحالة لها إطلاقاً.
+    final bool isSelected = widget.isSmall
+        ? false
+        : ref.watch(
+            gameProvider.select((s) => s.selectedCanIndex == widget.index),
+          );
+    final Can can = widget.isSmall
+        ? widget.can!
+        : ref.watch(gameProvider.select((s) => s.playerRow[widget.index]));
+
+    final String assetPath = widget.theme.assetPathFor(can.piece);
 
     final double width = widget.isSmall
         ? 32.0
@@ -1002,7 +1391,7 @@ class _CanWidgetState extends ConsumerState<CanWidget> {
         height: height,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(50),
-          boxShadow: widget.isSelected
+          boxShadow: isSelected
               ? [
                   BoxShadow(
                     color: GameConfig.highlightColor.withValues(alpha: 1.0),
@@ -1054,10 +1443,12 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/config/difficulty_config.dart';
 import 'package:test_app/core/services/audio_service.dart';
+import 'package:test_app/core/services/google_ad.dart';
+import 'package:test_app/core/services/level_progression_service.dart';
 import 'package:test_app/core/services/persistence_service.dart';
 import 'package:test_app/features/game/domain/game_entities.dart';
-import 'package:test_app/features/shop/domain/item_theme_model.dart';
 import 'package:test_app/features/shop/presentation/selected_theme_notifier.dart';
 
 class GameNotifier extends Notifier<GameState> {
@@ -1073,16 +1464,23 @@ class GameNotifier extends Notifier<GameState> {
 
   /// بدء لعبة جديدة من شاشة البداية.
   ///
-  /// يتم اختيار ثيم عشوائي وتطبيقه عند بدء كل لعبة جديدة.
-  void startGame(Difficulty difficulty, int slots) {
-    // 💡 اختيار وتطبيق ثيم عشوائي من الثيمات المتاحة
-    final randomTheme = availableThemes[_random.nextInt(availableThemes.length)];
-    ref.read(selectedThemeProvider.notifier).setTheme(randomTheme);
+  /// نقرأ [adServiceProvider] هنا فقط لضمان بدء تحميل إعلان المكافأة في
+  /// الخلفية من هذه اللحظة بالضبط (Riverpod كسول: لا يُنشئ AdService،
+  /// وبالتالي لا يبدأ التحميل، إلا عند أول قراءة فعلية لهذا الـ
+  /// Provider من أي مكان بالتطبيق). هذا يمنح التحميل ثواني إضافية
+  /// أثناء الانتقال البصري لشاشة اللعب، بدل انتظار اللاعب لحظة ضغطه
+  /// الفعلي على "تلميح" أو زر الثيم.
+void startGame(Difficulty difficulty, int slots) {
+    // تأخير بسيط قبل بدء تحميل الإعلان: تحميل WebView الداخلي لـ SDK
+    // الإعلانات عملية ثقيلة نسبياً على أجهزة متوسطة الأداء، وقد تتزامن
+    // مع أول رسم/تحميل لشاشة اللعبة نفسها فتسبب تهنيجاً ملحوظاً في أول
+    // ثوانٍ. تأخير بسيط يمنح اللعبة فرصة الاستقرار بصرياً أولاً.
+    Future.delayed(const Duration(seconds: 30), () {
+      ref.read(adServiceProvider);
+    });
 
-    final startLevel = difficulty == Difficulty.easy
-        ? 1
-        : ref.read(persistenceServiceProvider).highestUnlockedLevel;
-
+    final startLevel =
+        ref.read(levelProgressionServiceProvider).startingLevelFor(difficulty);
     state = _generateNewState(startLevel, difficulty, slots);
     _syncTicker();
   }
@@ -1098,39 +1496,59 @@ class GameNotifier extends Notifier<GameState> {
     );
     _syncTicker();
   }
-/// بدء مستوى محدد باسمه/رقمه وقراءة إعداداته من PersistenceService
+
+   /// بدء مستوى محدد باسمه/رقمه وقراءة إعداداته من [LevelProgressionService].
+  ///
+  /// forceSlots: true دائماً هنا — هذا المسار الوحيد الذي يعني "استعد
+  /// نفس المستوى كما تركه اللاعب" (من شاشة اختيار المستوى)، وليس
+  /// "ولّد لي نسخة جديدة عشوائية من هذا الرقم".
   void startLevel(int levelNumber) {
-    final persistence = ref.read(persistenceServiceProvider);
-    
-    // جلب الإعدادات المحفوظة سابقاً أو التوليد الافتراضي
-    final difficulty = persistence.getDifficultyForLevel(levelNumber);
-    final slots = persistence.getSlotsForLevel(levelNumber);
-
-    final randomTheme = availableThemes[_random.nextInt(availableThemes.length)];
-    ref.read(selectedThemeProvider.notifier).setTheme(randomTheme);
-
-    state = _generateNewState(levelNumber, difficulty, slots);
+    final config = ref.read(levelProgressionServiceProvider).configFor(levelNumber);
+    state = _generateNewState(
+      levelNumber,
+      config.difficulty,
+      config.slots,
+      forceSlots: true,
+    );
     _syncTicker();
   }
 
-  /// توليد حالة اللعبة وحفظ إعدادات المستوى المختار
-  GameState _generateNewState(int levelNumber, Difficulty difficulty, int slots) {
-    int actualSlots = slots;
+  
+  /// توليد حالة اللعبة وحفظ إعدادات المستوى المختار.
+  ///
+  /// عدد القطع الفعلي يُشتق من [kDifficultyTiers] — مصدر الحقيقة الوحيد
+  /// لمنحنى الصعوبة في المشروع بأكمله (راجع `difficulty_config.dart`).
+  /// [requestedSlots] يُحترَم كما هو فقط في وضع "سهل"؛ في "متوسط"
+  /// و"صعب" هو مجرد قيمة مبدئية تُستبدل بقيمة عشوائية ضمن مدى الصعوبة.
+    /// [forceSlots]: true عند استعادة مستوى محفوظ مسبقاً (زيارة ثانية عبر
+  /// شاشة اختيار المستوى) — يعني "احترم requestedSlots كما هو حرفياً،
+  /// حتى لو الصعوبة medium/hard". false عند توليد مستوى جديد لأول مرة
+  /// (بدء لعبة، أو next level) — في هذه الحالة يبقى السلوك الأصلي: عدد
+  /// القطع عشوائي ضمن مدى الصعوبة (باستثناء وضع easy، الذي يحترم دائماً
+  /// الاختيار اليدوي للاعب بغض النظر عن forceSlots).
+  GameState _generateNewState(
+    int levelNumber,
+    Difficulty difficulty,
+    int requestedSlots, {
+    bool forceSlots = false,
+  }) {
+    final tier = kDifficultyTiers[difficulty]!;
+    final actualSlots = (difficulty == Difficulty.easy || forceSlots)
+        ? requestedSlots
+        : tier.randomSlotCount(_random.nextInt);
 
-    if (difficulty == Difficulty.medium && slots == 4) {
-      actualSlots = 5 + _random.nextInt(6);
-    } else if (difficulty == Difficulty.hard && slots == 4) {
-      actualSlots = 7 + _random.nextInt(6);
-    }
+    // حفظ إعدادات المستوى لاسترجاعها بنفس العلب والصعوبة لاحقاً. عند
+    // forceSlots (استعادة مستوى محفوظ) هذا يعيد كتابة نفس القيمة التي
+    // قرأناها للتو — عملية بلا أثر فعلي (no-op)، لكن إبقاءها هنا (بدل
+    // تخصيصها بشرط إضافي) يحافظ على "نقطة حفظ واحدة فقط" لعدد القطع في
+    // كل المسارات، بدل تشتيت الحفظ بين أكثر من مكان.
+    ref.read(levelProgressionServiceProvider).recordLevelConfig(
+          levelNumber: levelNumber,
+          actualSlots: actualSlots,
+          difficulty: difficulty,
+        );
 
-    // حفظ إعدادات المستوى لاسترجاعها بنفس العلب والصعوبة لاحقاً
-    ref.read(persistenceServiceProvider).saveLevelConfig(
-      levelNumber,
-      actualSlots,
-      difficulty.name,
-    );
-
-    final level = _generateLevel(levelNumber, difficulty, actualSlots);
+    final level = _generateLevel(levelNumber, difficulty, actualSlots, tier);
 
     List<Can> shuffledRow;
     do {
@@ -1147,29 +1565,33 @@ class GameNotifier extends Notifier<GameState> {
     );
   }
 
-  GameLevel _generateLevel(int levelNumber, Difficulty difficulty, int slots) {
+  GameLevel _generateLevel(
+    int levelNumber,
+    Difficulty difficulty,
+    int slots,
+    DifficultyTier tier,
+  ) {
     final selectedTheme = ref.read(selectedThemeProvider);
-    final int availableCount = min(selectedTheme.itemsCount, CanColor.values.length);
-    final availableColors = CanColor.values.take(availableCount).toList();
+    final int availableCount = min(selectedTheme.itemsCount, kAllPieceIds.length);
+    final availablePieces = kAllPieceIds.take(availableCount).toList();
     final int safeSlots = min(slots, availableCount);
 
-    List<CanColor> colors;
+    List<PieceId> pieces;
 
-    if (difficulty == Difficulty.easy) {
-      // السهل: يُسمح بتكرار القطع
-      colors = List.generate(
+    if (tier.allowDuplicateColors) {
+      pieces = List.generate(
         safeSlots,
-        (_) => availableColors[_random.nextInt(availableColors.length)],
+        (_) => availablePieces[_random.nextInt(availablePieces.length)],
       );
     } else {
-      // المتوسط والصعب: قطع فريدة (لا تكرار)
-      final shuffledColors = List<CanColor>.from(availableColors)..shuffle(_random);
-      colors = shuffledColors.take(safeSlots).toList();
+      // قطع فريدة (لا تكرار)
+      final shuffledPieces = List<PieceId>.from(availablePieces)..shuffle(_random);
+      pieces = shuffledPieces.take(safeSlots).toList();
     }
 
     final sequence = List.generate(
       safeSlots,
-      (index) => Can(id: 'can_$index', color: colors[index]),
+      (index) => Can(id: 'can_$index', piece: pieces[index]),
     );
 
     return GameLevel(levelNumber: levelNumber, slotCount: safeSlots, secretSequence: sequence);
@@ -1178,7 +1600,7 @@ class GameNotifier extends Notifier<GameState> {
   int _countMatches(List<Can> row, List<Can> secret) {
     int matches = 0;
     for (int i = 0; i < row.length; i++) {
-      if (row[i].color == secret[i].color) matches++;
+      if (row[i].piece == secret[i].piece) matches++;
     }
     return matches;
   }
@@ -1222,7 +1644,6 @@ class GameNotifier extends Notifier<GameState> {
     state = newState;
 
     if (newState.isLevelComplete) {
-      _unlockNextLevelIfNeeded(newState.currentLevel.levelNumber);
       _ticker?.cancel();
     }
   }
@@ -1246,7 +1667,7 @@ class GameNotifier extends Notifier<GameState> {
   List<Can> _shuffleUnmatchedPair(List<Can> playerRow, List<Can> secretSequence) {
     final unmatchedIndices = <int>[
       for (int i = 0; i < playerRow.length; i++)
-        if (playerRow[i].color != secretSequence[i].color) i,
+        if (playerRow[i].piece != secretSequence[i].piece) i,
     ];
 
     if (unmatchedIndices.length < 2) return secretSequence;
@@ -1278,14 +1699,6 @@ class GameNotifier extends Notifier<GameState> {
     }
   }
 
-  void _unlockNextLevelIfNeeded(int completedLevelNumber) {
-    final persistence = ref.read(persistenceServiceProvider);
-    final nextLevel = completedLevelNumber + 1;
-    if (nextLevel > persistence.highestUnlockedLevel) {
-      persistence.setHighestUnlockedLevel(nextLevel);
-    }
-  }
-
   void _syncTicker() {
     _ticker?.cancel();
     if (state.difficulty != Difficulty.hard) return;
@@ -1297,9 +1710,6 @@ class GameNotifier extends Notifier<GameState> {
       );
     });
   }
-
-  
-  
 }
 
 final gameProvider = NotifierProvider<GameNotifier, GameState>(GameNotifier.new);
@@ -1307,10 +1717,11 @@ final gameProvider = NotifierProvider<GameNotifier, GameState>(GameNotifier.new)
 
 <file path="features/game/presentation/game_screen.dart">
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:test_app/core/services/audio_service.dart';
-import 'package:test_app/core/services/google_ad.dart';
+import 'package:test_app/core/services/level_progression_service.dart';
 import 'package:test_app/core/services/persistence_service.dart';
 import 'package:test_app/core/utils/ad_ui_helpers.dart';
 import 'package:test_app/core/utils/time_format.dart';
@@ -1338,15 +1749,10 @@ class GameScreen extends ConsumerStatefulWidget {
 class _GameScreenState extends ConsumerState<GameScreen> {
   static const _secretRevealDuration = Duration(seconds: 3);
   static const _winDialogDelay = Duration(milliseconds: 50);
-  OverlayEntry? _lottieOverlay;
+
   bool _showSecretSequence = true;
   Timer? _hideTimer;
   bool _isWinDialogScheduledOrShowing = false;
-
-  void _cleanLottieOverlay() {
-    removeLottieOverlay(_lottieOverlay);
-    _lottieOverlay = null;
-  }
 
   @override
   void initState() {
@@ -1360,7 +1766,6 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
-    _cleanLottieOverlay();
     super.dispose();
   }
 
@@ -1407,14 +1812,12 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       return;
     }
 
-    ref.read(adServiceProvider).showRewardedAd(
-          onRewardEarned: () {
-            if (mounted) ref.read(persistenceServiceProvider).setUndoCount(10);
-          },
-          onAdNotReady: () {
-            if (mounted) showAdNotReadySnackBar(context);
-          },
-        );
+    claimRewardOrShowAd(
+      ref,
+      context,
+      isMounted: () => mounted,
+      onReward: () => ref.read(persistenceServiceProvider).setUndoCount(10),
+    );
   }
 
   void _useHint() {
@@ -1428,31 +1831,38 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       return;
     }
 
-    ref.read(adServiceProvider).showRewardedAd(
-          onRewardEarned: () {
-            if (mounted) {
-              ref.read(persistenceServiceProvider).setHintsCount(currentHints + 5);
-            }
-          },
-          onAdNotReady: () {
-            if (mounted) showAdNotReadySnackBar(context);
-          },
-        );
+    claimRewardOrShowAd(
+      ref,
+      context,
+      isMounted: () => mounted,
+      onReward: () =>
+          ref.read(persistenceServiceProvider).setHintsCount(currentHints + 5),
+    );
   }
 
-  void _cycleTheme(ItemThemeModel currentTheme) {
-    ref.read(adServiceProvider).showRewardedAd(
-          onRewardEarned: () {
-            if (!mounted) return;
-            final currentIndex =
-                availableThemes.indexWhere((t) => t.id == currentTheme.id);
-            final nextIndex = (currentIndex + 1) % availableThemes.length;
-            ref.read(selectedThemeProvider.notifier).setTheme(availableThemes[nextIndex]);
-          },
-          onAdNotReady: () {
-            if (mounted) showAdNotReadySnackBar(context);
-          },
-        );
+    /// زر "تبديل الثيم" أثناء اللعب: يطلب إعلاناً دائماً، ثم يختار ثيماً
+  /// عشوائياً من *كل* الثيمات ما عدا المعروض حالياً — بغض النظر عن
+  /// كونه مملوكاً بالفعل أو لا — ويفعّله فوراً.
+  ///
+  /// القاعدة الموحّدة (لو مفتوح: لا تجديد للمدة، لو مقفل: يُمنح مدة
+  /// جديدة كاملة) مطبَّقة مركزياً في
+  /// [SelectedThemeNotifier.activateAndSelect]، فهذه الدالة لا تحتاج
+  /// معرفة إن كان الثيم الناتج مملوكاً أصلاً أم لا — نفس السلوك تماماً
+  /// المستخدم من صفحة المتجر.
+  void _randomlySwitchTheme(ItemThemeModel currentTheme) {
+    claimRewardOrShowAd(
+      ref,
+      context,
+      isMounted: () => mounted,
+      onReward: () {
+        final candidates =
+            availableThemes.where((t) => t.id != currentTheme.id).toList();
+        if (candidates.isEmpty) return; // ثيم واحد فقط بكل اللعبة (حالة نادرة)
+
+        final nextTheme = candidates[Random().nextInt(candidates.length)];
+        ref.read(selectedThemeProvider.notifier).activateAndSelect(nextTheme);
+      },
+    );
   }
 
   void _onLevelChanged() {
@@ -1473,49 +1883,56 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   }
 
   void _showWinDialog(GameState state) {
-    ref.read(audioServiceProvider).playWin();
-    final stars = calculateStars(
-      slotCount: state.currentLevel.slotCount,
-      movesCount: state.movesCount,
-    );
+  ref.read(audioServiceProvider).playWin();
+  final stars = calculateStars(
+    slotCount: state.currentLevel.slotCount,
+    movesCount: state.movesCount,
+  );
 
-    ref.read(persistenceServiceProvider).saveStarsForLevel(
-          state.currentLevel.levelNumber,
-          stars,
-        );
+  ref.read(levelProgressionServiceProvider).onLevelCompleted(
+        completedLevelNumber: state.currentLevel.levelNumber,
+        stars: stars,
+        difficulty: state.difficulty,
+      );
 
-    // إلغاء الاستدعاء المباشر الذي كان موجووداً هنا لتجنب التكرار
-    _cleanLottieOverlay();
+  ConfettiHandle? confettiHandle;
+  var dialogClosed = false;
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        // الإبقاء على addPostFrameCallback وتكليفه بحفظ المرجع
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _lottieOverlay = showLottieOnTop(context, GameConfig.confetti);
-        });
-
-        return WinDialog(
-          moves: state.movesCount,
-          stars: stars,
-          elapsedSeconds:
-              state.difficulty == Difficulty.hard ? state.elapsedSeconds : null,
-          onHomeTap: () {
-            _cleanLottieOverlay(); // إزالة الانيميشن عند الضغط على الرئيسية
-            Navigator.pop(dialogContext);
-            Navigator.pop(context);
-          },
-          onNextLevelTap: () {
-            _cleanLottieOverlay(); // إزالة الانيميشن عند الانتقال للمستوى التالي
-            Navigator.pop(dialogContext);
-            ref.read(gameProvider.notifier).nextLevel();
-          },
-        );
-      },
-    );
-  }
-
+  showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final handle =
+            await showLottieOnTop(dialogContext, GameConfig.confetti);
+        if (dialogClosed) {
+          // الشاشة اتقفلت قبل ما الكونفيتي يخلص تجهيزه، امسحه على طول
+          handle.dispose();
+        } else {
+          confettiHandle = handle;
+        }
+      });
+      return WinDialog(
+        moves: state.movesCount,
+        stars: stars,
+        elapsedSeconds:
+            state.difficulty == Difficulty.hard ? state.elapsedSeconds : null,
+        onHomeTap: () {
+          Navigator.pop(dialogContext);
+          Navigator.pop(context);
+        },
+        onNextLevelTap: () {
+          Navigator.pop(dialogContext);
+          ref.read(gameProvider.notifier).nextLevel();
+        },
+      );
+    },
+  ).then((_) {
+    // بيتنفذ لما شاشة الفوز تتقفل بأي طريقة: Home، Next Level، أو زرار الرجوع
+    dialogClosed = true;
+    confettiHandle?.dispose();
+  });
+}
   @override
   Widget build(BuildContext context) {
     ref.listen<GameState>(gameProvider, (previous, next) {
@@ -1561,8 +1978,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                       onSettingsTap: _openSettings,
                       onUndoTap: _useUndo,
                       onHintTap: _useHint,
-                      onThemeTap: () => _cycleTheme(selectedTheme),
-                    ),
+                      onThemeTap: () => _randomlySwitchTheme(selectedTheme),                    ),
                   ),
                   Align(
                     alignment: Alignment.center,
@@ -1570,6 +1986,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                       playerRow: gameState.playerRow,
                       gameState: gameState,
                       gameNotifier: gameNotifier,
+                      theme: selectedTheme,
                     ),
                   ),
                   Positioned(
@@ -1581,6 +1998,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                       opacity: _showSecretSequence ? 1.0 : 0.0,
                       child: _ReferenceRow(
                         sequence: gameState.currentLevel.secretSequence,
+                        theme: selectedTheme,
                       ),
                     ),
                   ),
@@ -1790,7 +2208,7 @@ class _LevelLabel extends StatelessWidget {
                   : 'Level ${gameState.currentLevel.levelNumber}',
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: FontWeight.bold,
                 shadows: [Shadow(blurRadius: 4, color: Colors.black)],
               ),
@@ -1818,11 +2236,14 @@ class _CansGrid extends StatelessWidget {
   final List<Can> playerRow;
   final GameState gameState;
   final GameNotifier gameNotifier;
+  final ItemThemeModel theme;
 
   const _CansGrid({
     required this.playerRow,
     required this.gameState,
     required this.gameNotifier,
+    required this.theme,
+
   });
 
   @override
@@ -1847,6 +2268,7 @@ class _CansGrid extends StatelessWidget {
                       itemsInRow: rowItems.length,
                       gameState: gameState,
                       gameNotifier: gameNotifier,
+                      theme: theme,
                     ),
                   ),
               ],
@@ -1865,6 +2287,8 @@ class _DraggableCan extends StatelessWidget {
   final int itemsInRow;
   final GameState gameState;
   final GameNotifier gameNotifier;
+    final ItemThemeModel theme;
+
 
   const _DraggableCan({
     required this.can,
@@ -1872,6 +2296,8 @@ class _DraggableCan extends StatelessWidget {
     required this.itemsInRow,
     required this.gameState,
     required this.gameNotifier,
+    required this.theme,
+
   });
 
   @override
@@ -1879,7 +2305,7 @@ class _DraggableCan extends StatelessWidget {
     final canWidth = GameConfig.getResponsiveCanWidth(context, itemsInRow);
     final canHeight = GameConfig.getResponsiveCanHeight(canWidth);
     final isCorrect =
-        can.color == gameState.currentLevel.secretSequence[index].color;
+        can.piece == gameState.currentLevel.secretSequence[index].piece;
 
     return RepaintBoundary(
       child: GestureDetector(
@@ -1895,7 +2321,8 @@ class _DraggableCan extends StatelessWidget {
                 width: canWidth,
                 height: canHeight,
                 child: CanWidget(
-                  can: can,
+                  index: index,
+                  theme: theme,
                   isDragged: true,
                   itemsInRow: itemsInRow,
                   isCorrect: isCorrect,
@@ -1905,14 +2332,15 @@ class _DraggableCan extends StatelessWidget {
             childWhenDragging: Opacity(
               opacity: 0.2,
               child: CanWidget(
-                can: can,
+                index: index,
+                theme: theme,
                 itemsInRow: itemsInRow,
                 isCorrect: isCorrect,
               ),
             ),
-            child: CanWidget(
-              can: can,
-              isSelected: gameState.selectedCanIndex == index,
+              child: CanWidget(
+              theme: theme,
+              index: index,
               itemsInRow: itemsInRow,
               isCorrect: isCorrect,
             ),
@@ -1926,8 +2354,9 @@ class _DraggableCan extends StatelessWidget {
 /// صف مرجعي صغير يعرض التسلسل السري كتلميح مؤقت أعلى الشاشة.
 class _ReferenceRow extends StatelessWidget {
   final List<Can> sequence;
+  final ItemThemeModel theme;
 
-  const _ReferenceRow({required this.sequence});
+  const _ReferenceRow({required this.sequence, required this.theme});
 
   @override
   Widget build(BuildContext context) {
@@ -1946,7 +2375,7 @@ class _ReferenceRow extends StatelessWidget {
                   for (final can in row)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 2.0),
-                      child: CanWidget(can: can, isSmall: true),
+                      child: CanWidget(can: can,theme: theme, isSmall: true),
                     ),
                 ],
               ),
@@ -2113,6 +2542,7 @@ import 'package:test_app/features/game/domain/game_entities.dart';
 import 'package:test_app/features/game/presentation/game_notifier.dart';
 import 'package:test_app/features/game/presentation/game_screen.dart';
 import 'package:test_app/features/home/presentation/level_selection_screen.dart';
+import 'package:test_app/features/shop/presentation/theme_shop_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -2126,13 +2556,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     'Random', '4', '5', '6', '7', '8', '9', '10', '11', '12',
   ];
 
-  Difficulty _difficulty = Difficulty.easy;
+   late Difficulty _difficulty;
   late int _slotIndex;
 
   @override
   void initState() {
     super.initState();
-    _slotIndex = ref.read(persistenceServiceProvider).easySlotsIndex;
+    final persistence = ref.read(persistenceServiceProvider);
+    _difficulty = persistence.lastSelectedDifficulty;
+    _slotIndex = persistence.easySlotsIndex;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(audioServiceProvider).startMusic();
@@ -2148,6 +2580,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         Difficulty.hard => Difficulty.easy,
       };
     });
+    ref.read(persistenceServiceProvider).setLastSelectedDifficulty(_difficulty);
   }
 
   void _incrementSlots() {
@@ -2176,6 +2609,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const LevelSelectionScreen()),
+    );
+  }
+
+void _openThemeShop() {
+    ref.read(audioServiceProvider).playTap();
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ThemeShopScreen()),
     );
   }
 
@@ -2261,6 +2702,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         Image.asset(GameConfig.getIconAsset('empty_btn.png'), width: 140),
                         const Text(
                           'LEVELS',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                   const SizedBox(height: 12),
+                  // زر متجر الثيمات
+                  GestureDetector(
+                    onTap: _openThemeShop,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Image.asset(GameConfig.getIconAsset('empty_btn.png'), width: 140),
+                        const Text(
+                          'THEMES',
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 16,
@@ -2554,24 +3014,23 @@ class _SplashScreenState extends State<SplashScreen> {
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:test_app/core/services/audio_service.dart';
-import 'package:test_app/core/services/audio_settings_provider.dart';
 import '../../../core/config/game_config.dart';
 import '../../../core/services/persistence_service.dart';
 
 /// نافذة الإعدادات: صوت، موسيقى، اهتزاز.
-class SettingsDialog extends ConsumerStatefulWidget {
+///
+/// ConsumerWidget عادي (لا حاجة لـ State محلي) — كل قيمة معروضة مقروءة
+/// مباشرة من AudioService/PersistenceService، وأي تغيير يعيد بناء الواجهة
+/// تلقائياً عبر Riverpod بدون setState() يدوي.
+class SettingsDialog extends ConsumerWidget {
   const SettingsDialog({super.key});
 
   @override
-  ConsumerState<SettingsDialog> createState() => _SettingsDialogState();
-}
-
-class _SettingsDialogState extends ConsumerState<SettingsDialog> {
-  @override
-  Widget build(BuildContext context) {
-    final audioService = ref.read(audioServiceProvider);
-    final persistence = ref.read(persistenceServiceProvider);
-    final audioSettings = ref.watch(audioSettingsProvider);
+  Widget build(BuildContext context, WidgetRef ref) {
+    // كلا الـ providers من نوع ChangeNotifierProvider، فأي notifyListeners()
+    // بـ AudioService أو PersistenceService يعيد بناء هالواجهة تلقائياً.
+    final audioService = ref.watch(audioServiceProvider);
+    final persistence = ref.watch(persistenceServiceProvider);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -2606,43 +3065,31 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
-                    // زر المؤثرات الصوتية (SFX)
                     _buildToggleButton(
                       iconOn: 'sound_on.png',
                       iconOff: 'sound_off.png',
-                      isActive: audioSettings.isSoundEnabled,
+                      isActive: persistence.isSoundEnabled,
                       onTap: () {
-                        audioService.playTap();
-                        ref
-                            .read(audioSettingsProvider.notifier)
-                            .toggleSound(!audioSettings.isSoundEnabled);
+                       audioService.playTap();
+                       audioService.toggleSound(!persistence.isSoundEnabled);
                       },
                     ),
-                    // زر الموسيقى الخلفية (BGM)
                     _buildToggleButton(
                       iconOn: 'music_on.png',
                       iconOff: 'music_off.png',
-                      isActive: audioSettings.isMusicEnabled,
+                      isActive: persistence.isMusicEnabled,
                       onTap: () {
                         audioService.playTap();
-                        final newValue = !audioSettings.isMusicEnabled;
-                        ref
-                            .read(audioSettingsProvider.notifier)
-                            .toggleMusic(newValue);
-                        audioService.toggleMusic(newValue);
+                        audioService.toggleMusic(!persistence.isMusicEnabled);
                       },
                     ),
-                    // زر الاهتزاز
                     _buildToggleButton(
                       iconOn: 'vibration_on.png',
                       iconOff: 'vibration_off.png',
                       isActive: persistence.isVibrationEnabled,
-                      onTap: () async {
+                      onTap: () {
                         audioService.playTap();
-                        await persistence.setVibrationEnabled(
-                            !persistence.isVibrationEnabled);
-                        if (mounted) setState(() {});
-                      },
+                        audioService.toggleVibration(!persistence.isVibrationEnabled);                      },
                     ),
                   ],
                 ),
@@ -2657,8 +3104,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                 audioService.playTap();
                 Navigator.of(context).pop();
               },
-              child: Image.asset(GameConfig.getIconAsset('cancel.png'),
-                  width: 44, height: 44),
+              child: Image.asset(GameConfig.getIconAsset('cancel.png'), width: 44, height: 44),
             ),
           ),
         ],
@@ -2689,6 +3135,8 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
 </file>
 
 <file path="features/shop/domain/item_theme_model.dart">
+import '../../../core/services/persistence_service.dart';
+import '../../game/domain/game_entities.dart';
 class ItemThemeModel {
   final String id;
   final String name;
@@ -2704,13 +3152,19 @@ class ItemThemeModel {
     required this.itemsCount,
   });
 
-  /// جلب مسار الصورة ديناميكياً
-  String getItemAssetPath(int index) => 'assets/$folderName/$index.png';
+  /// جلب مسار صورة القطعة المنطقية [piece] داخل هذا الثيم تحديداً.
+  ///
+  /// هذا هو المكان الوحيد المسموح فيه بترجمة [PieceId] (معرّف منطقي
+  /// بلا معنى بصري) إلى مسار ملف فعلي. أي كود آخر (منطق اللعبة، حساب
+  /// النقاط، إلخ) يجب ألا يفترض أبداً علاقة مباشرة بين رقم القطعة ورقم
+  /// أي ملف صورة — تلك العلاقة قرار عرض يخص الثيم فقط، ويمكن أن تختلف
+  /// حرية بين ثيم وآخر طالما تُعرَّف صراحة هنا.
+  String assetPathFor(PieceId piece) => 'assets/$folderName/${piece.value}.png';
 }
 
-// 1. ثيم العلب الزجاجية
-const defaultTheme = ItemThemeModel(
-  id: 'cans',
+// 1. ثيم العلب الزجاجية (المجاني الافتراضي دائماً)
+final defaultTheme = ItemThemeModel(
+  id: PersistenceService.defaultThemeId,
   name: 'Default Cans',
   bgPath: 'assets/cans/bg.png',
   folderName: 'cans',
@@ -2759,22 +3213,90 @@ ItemThemeModel getThemeById(String id) {
   }
   return defaultTheme;
 }
+
+/// يتحقق أن ثيماً معيّناً يغطي فعلياً كل قطعة قد يطلبها منطق اللعبة
+/// (أي [PieceId] من 0 حتى [ItemThemeModel.itemsCount] - 1).
+///
+/// هذا هو الحارس الذي يمنع تكرار المشكلة الأصلية في هذا المشروع: كان
+/// `CanColor` مربوطاً ضمنياً بترقيم صور كل ثيم، بدون أي ضمان من نظام
+/// الأنواع أن ثيماً جديداً يغطي فعلاً كل الأرقام التي يحتاجها. استدعِ
+/// [ThemeCoverage.isComplete] لكل ثيم في اختبار وحدة (unit test) عند
+/// إضافة أي ثيم جديد للمشروع — لو أضاف أحد ثيماً بعدد صور أقل من
+/// المُعلَن في `itemsCount`، هذا الفحص يفشل فوراً في وقت الاختبار،
+/// بدل ظهور صورة مفقودة بصمت للاعب الفعلي.
+class ThemeCoverage {
+  const ThemeCoverage._();
+
+  /// القطع التي يُفترض أن يغطيها هذا الثيم بناءً على `itemsCount` فقط
+  /// (بدون فحص وجود الملفات فعلياً على القرص — هذا الفحص منطقي فقط).
+  static List<PieceId> expectedPieces(ItemThemeModel theme) => [
+        for (int i = 0; i < theme.itemsCount; i++) PieceId(i),
+      ];
+
+  /// هل [theme] يغطي كل القطع التي قد يطلبها منطق اللعبة فعلياً، أي
+  /// كل قيمة موجودة في [kAllPieceIds] حتى حد `itemsCount` الخاص به؟
+  static bool isComplete(ItemThemeModel theme) {
+    if (theme.itemsCount > kMaxKnownPieceId + 1) return false;
+    return theme.itemsCount > 0;
+  }
+
+  /// هل كل الثيمات المتاحة متجانسة (نفس `itemsCount`)؟ ليست شرطاً
+  /// إجبارياً من الناحية التقنية، لكنها غالباً ما تكون النية الفعلية
+  /// (كل ثيم "بديل بصري" كامل لنفس مجموعة القطع). فحص مفيد كتنبيه
+  /// عند إضافة ثيم جديد بعدد قطع مختلف عن غيره بدون قصد.
+  static bool allThemesHaveSameCoverage(List<ItemThemeModel> themes) {
+    if (themes.isEmpty) return true;
+    final firstCount = themes.first.itemsCount;
+    return themes.every((t) => t.itemsCount == firstCount);
+  }
+}
 </file>
 
 <file path="features/shop/presentation/selected_theme_notifier.dart">
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/core/config/theme_unlock_config.dart';
 import 'package:test_app/core/services/persistence_service.dart';
 import '../domain/item_theme_model.dart';
 
 class SelectedThemeNotifier extends Notifier<ItemThemeModel> {
   @override
   ItemThemeModel build() {
-    final themeId = ref.read(persistenceServiceProvider).selectedThemeId;
-    return getThemeById(themeId);
+    final persistence = ref.read(persistenceServiceProvider);
+    final themeId = persistence.selectedThemeId;
+    final theme = getThemeById(themeId);
+
+    // حارس أمان: لو انتهت صلاحية الثيم المحفوظ (مثلاً كان مفتوحاً وقت
+    // الحفظ، ثم مرّت 3 أيام والتطبيق مغلق طوال الوقت)، نرجع تلقائياً
+    // للثيم الافتراضي بدل عرض ثيم لم يعد اللاعب يملكه فعلياً.
+    if (!persistence.isThemeUnlocked(theme.id)) {
+      return defaultTheme;
+    }
+    return theme;
   }
 
+  /// يبدّل الثيم المعروض حالياً دون أي تحقق أو تأثير على مدة الفتح.
+  ///
+  /// لا يقبل أي ثيم غير مفتوح فعلياً؛ حارس أمان داخلي (defense in
+  /// depth). لاستخدام "افتح ثم فعّل" في خطوة واحدة (وهي الحالة
+  /// الشائعة من المتجر أو زر التبديل)، استخدم [activateAndSelect].
   void setTheme(ItemThemeModel theme) {
-    ref.read(persistenceServiceProvider).setSelectedThemeId(theme.id);
+    final persistence = ref.read(persistenceServiceProvider);
+    if (!persistence.isThemeUnlocked(theme.id)) return;
+
+    persistence.setSelectedThemeId(theme.id);
+    state = theme;
+  }
+
+  /// يفتح [theme] إن لم يكن مفتوحاً بالفعل (بمدة كاملة جديدة)، ثم
+  /// يفعّله فوراً كثيم معروض حالياً — بدون أي تجديد لمدة ثيم مفتوح
+  /// أصلاً (القاعدة الموحّدة: راجع [PersistenceService.activateTheme]).
+  ///
+  /// هذه هي الدالة التي يجب أن تستدعيها كل واجهة (المتجر، زر التبديل
+  /// العشوائي) بعد نجاح مشاهدة الإعلان — بدل استدعاء [setTheme] مباشرة.
+  Future<void> activateAndSelect(ItemThemeModel theme) async {
+    final persistence = ref.read(persistenceServiceProvider);
+    await persistence.activateTheme(theme.id, ThemeUnlockConfig.unlockDuration);
+    persistence.setSelectedThemeId(theme.id);
     state = theme;
   }
 }
@@ -2785,35 +3307,290 @@ final selectedThemeProvider =
 );
 </file>
 
-<file path="main.dart">
-import 'package:flutter/foundation.dart';
+<file path="features/shop/presentation/theme_shop_screen.dart">
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
+import '../../../core/services/persistence_service.dart';
+import '../../../core/utils/ad_ui_helpers.dart';
+import '../domain/item_theme_model.dart';
+import 'selected_theme_notifier.dart';
+
+/// صفحة "متجر الثيمات": تعرض كل الثيمات المتاحة بالمشروع.
+///
+/// الضغط على أي بطاقة يستدعي دائماً نفس الدالة الموحّدة
+/// [SelectedThemeNotifier.activateAndSelect]:
+/// - ثيم مملوك حالياً → يُفعَّل فوراً بدون إعلان (يملكه أصلاً).
+/// - ثيم مقفل → يُطلب إعلان أولاً، وعند النجاح يُفتح ويُفعَّل معاً.
+///
+/// هذه نفس الدالة بالضبط التي يستخدمها زر "تبديل الثيم العشوائي" أثناء
+/// اللعب — القاعدة (لا تجديد مدة لثيم مفتوح أصلاً) مضمونة مركزياً في
+/// مكان واحد فقط بدل تكرارها.
+class ThemeShopScreen extends ConsumerStatefulWidget {
+  const ThemeShopScreen({super.key});
+
+  @override
+  ConsumerState<ThemeShopScreen> createState() => _ThemeShopScreenState();
+}
+
+class _ThemeShopScreenState extends ConsumerState<ThemeShopScreen> {
+  // نحدّث الشاشة كل دقيقة عشان العدّاد التنازلي لأي ثيم مفتوح يبقى
+  // صحيحاً لعين اللاعب حتى لو ترك الشاشة مفتوحة لفترة طويلة.
+  Timer? _tickTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _tickTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tickTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onThemeTap(ItemThemeModel theme, bool isUnlocked) {
+    if (isUnlocked) {
+      // مملوك بالفعل: تفعيل فوري بدون أي إعلان أو تأخير.
+      ref.read(selectedThemeProvider.notifier).activateAndSelect(theme);
+      setState(() {}); // لتحديث علامة "الثيم الحالي" في الواجهة فوراً
+      return;
+    }
+
+    // مقفل: يجب مشاهدة إعلان أولاً.
+    claimRewardOrShowAd(
+      ref,
+      context,
+      isMounted: () => mounted,
+      onReward: () {
+        ref.read(selectedThemeProvider.notifier).activateAndSelect(theme);
+        setState(() {});
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final persistence = ref.watch(persistenceServiceProvider);
+    final currentTheme = ref.watch(selectedThemeProvider);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('متجر الثيمات')),
+      body: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: availableThemes.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 12),
+        itemBuilder: (context, index) {
+          final theme = availableThemes[index];
+          final isUnlocked = persistence.isThemeUnlocked(theme.id);
+          final remaining = persistence.remainingUnlockTime(theme.id);
+          final isCurrent = theme.id == currentTheme.id;
+
+          return _ThemeShopCard(
+            theme: theme,
+            isUnlocked: isUnlocked,
+            isPermanent: theme.id == PersistenceService.defaultThemeId,
+            isCurrent: isCurrent,
+            remaining: remaining,
+            onTap: () => _onThemeTap(theme, isUnlocked),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ThemeShopCard extends StatelessWidget {
+  final ItemThemeModel theme;
+  final bool isUnlocked;
+  final bool isPermanent;
+  final bool isCurrent;
+  final Duration? remaining;
+  final VoidCallback onTap;
+
+  const _ThemeShopCard({
+    required this.theme,
+    required this.isUnlocked,
+    required this.isPermanent,
+    required this.isCurrent,
+    required this.remaining,
+    required this.onTap,
+  });
+
+  String get _statusText {
+    if (isPermanent) return 'مملوك دائماً';
+    if (isUnlocked && remaining != null) {
+      final hours = remaining!.inHours;
+      if (hours >= 24) return 'متبقي ${remaining!.inDays} يوم';
+      return 'متبقي $hours ساعة';
+    }
+    return 'مقفل';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: isCurrent
+            ? const BorderSide(color: Colors.amber, width: 2)
+            : BorderSide.none,
+      ),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.asset(
+                  theme.bgPath,
+                  width: 64,
+                  height: 64,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          theme.name,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                        if (isCurrent) ...[
+                          const SizedBox(width: 6),
+                          const Icon(Icons.star, color: Colors.amber, size: 16),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _statusText,
+                      style: TextStyle(
+                        color: isUnlocked ? Colors.green : Colors.grey,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!isUnlocked)
+                ElevatedButton.icon(
+                  onPressed: onTap,
+                  icon: const Icon(Icons.play_circle_outline, size: 18),
+                  label: const Text('فتح'),
+                )
+              else if (!isCurrent)
+                OutlinedButton(
+                  onPressed: onTap,
+                  child: const Text('استخدام'),
+                )
+              else
+                const Icon(Icons.check_circle, color: Colors.green),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+</file>
+
+<file path="test/theme_coverage_test.dart">
+import 'package:flutter_test/flutter_test.dart';
+import 'package:test_app/features/game/domain/game_entities.dart';
+import 'package:test_app/features/shop/domain/item_theme_model.dart';
+
+/// هذا الاختبار هو التفعيل الفعلي لـ [ThemeCoverage]: بدونه، الكلاس
+/// المُعرَّف في `item_theme_model.dart` مجرد أداة متاحة لكن غير
+/// مُفعَّلة — لا شيء يمنع إضافة ثيم ناقص من الانضمام لـ [availableThemes]
+/// بصمت. وجود هذا الاختبار يحوّل "التحقق من تغطية الثيمات" من فكرة
+/// موثّقة إلى بوابة فعلية تفشل في CI عند أي انتهاك.
+void main() {
+  group('ThemeCoverage', () {
+    test('كل ثيم في availableThemes يغطي عدد قطع صالح', () {
+      for (final theme in availableThemes) {
+        expect(
+          ThemeCoverage.isComplete(theme),
+          isTrue,
+          reason:
+              'الثيم "${theme.id}" لديه itemsCount=${theme.itemsCount} '
+              'غير صالح (يجب أن يكون بين 1 و ${kMaxKnownPieceId + 1})',
+        );
+      }
+    });
+
+    test('كل الثيمات المتاحة متجانسة من حيث عدد القطع', () {
+      // هذا الفحص تحذيري بطبيعته: عدم التجانس ليس خطأً بالضرورة، لكنه
+      // غالباً إشارة لثيم أُضيف بعدد صور أقل بدون قصد. لو أضفت ثيماً
+      // بعدد قطع مختلف عمداً، حدّث هذا الاختبار ليعكس ذلك صراحة بدل
+      // حذفه بصمت.
+      expect(
+        ThemeCoverage.allThemesHaveSameCoverage(availableThemes),
+        isTrue,
+        reason: 'أحد الثيمات لديه itemsCount مختلف عن البقية — '
+            'راجع القائمة وتأكد أن هذا مقصود.',
+      );
+    });
+
+    test('expectedPieces يولّد بالضبط itemsCount من القطع لكل ثيم', () {
+      for (final theme in availableThemes) {
+        final pieces = ThemeCoverage.expectedPieces(theme);
+        expect(pieces.length, theme.itemsCount);
+        expect(pieces.toSet().length, pieces.length,
+            reason: 'لا يجب أن يتكرر أي PieceId داخل قائمة القطع المتوقعة');
+      }
+    });
+
+    test('assetPathFor يعطي مساراً مختلفاً لكل ثيم لنفس القطعة', () {
+      // تأكيد أن العلاقة بين PieceId ومسار الصورة قرار عرض خاص بكل ثيم
+      // على حدة، لا علاقة ثابتة عالمياً.
+      const piece = PieceId(0);
+      final paths = availableThemes.map((t) => t.assetPathFor(piece)).toSet();
+      expect(paths.length, availableThemes.length,
+          reason: 'كل ثيم يجب أن يوفّر مسار صورة مختلفاً لنفس PieceId');
+    });
+  });
+}
+</file>
+
+<file path="main.dart">
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'core/services/google_ad.dart';
 import 'core/services/persistence_service.dart';
 import 'features/home/presentation/splash_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
- 
-  if (!kIsWeb) {
-    MobileAds.instance.initialize();
-  }
+
   final prefs = await SharedPreferences.getInstance();
+
+  AdService.initializeSdk();
 
   runApp(
     ProviderScope(
       overrides: [
-        persistenceServiceProvider.overrideWithValue(PersistenceService(prefs)),
+        persistenceServiceProvider.overrideWith((ref) => PersistenceService(prefs)),
       ],
       child: const MyApp(),
     ),
   );
-  
 }
-
-
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});

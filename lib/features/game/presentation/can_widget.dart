@@ -1,12 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test_app/features/shop/domain/item_theme_model.dart';
 import '../../../core/config/game_config.dart';
-import '../../shop/presentation/selected_theme_notifier.dart';
 import '../domain/game_entities.dart';
+import 'game_notifier.dart';
 
+/// عرض قطعة واحدة (علبة/جوهرة حسب الثيم) في شبكة اللعب.
+///
+/// [index] هو موضع هذه القطعة الثابت (لا يتغيّر لنفس القطعة طوال
+/// حياتها)، وليس "هل أنا مختارة الآن؟" جاهزة كـ bool. الفرق مهم جداً
+/// للأداء: لو استقبلنا isSelected كـ bool جاهز محسوب في الأب (كما كان
+/// سابقاً)، فإن أي تغيير في *أي* جزء من GameState (وليس فقط
+/// selectedCanIndex) يُعيد بناء الأب، وبالتالي كل القطع الاثنتي عشرة
+/// تحته دفعة واحدة — حتى لو لم تتغيّر حالة الاختيار فعلياً لأغلبها.
+///
+/// بتمرير index فقط وقراءة المقارنة هنا داخلياً عبر
+/// ref.watch(provider.select(...))، يقارن Riverpod النتيجة القديمة
+/// بالجديدة *لكل قطعة على حدة*، فلا يُعاد بناء إلا القطعتين المتأثرتين
+/// فعلياً (التي كانت مختارة سابقاً، والتي أصبحت مختارة الآن) بدل الـ12
+/// كلها.
 class CanWidget extends ConsumerStatefulWidget {
-  final Can can;
-  final bool isSelected;
+  final ItemThemeModel theme;
+  final Can? can;       // مُستخدَم فقط لحالة isSmall (القطع المصغّرة/المرجعية)
+  final int index;      // مُستخدَم فقط لحالة !isSmall (قطع اللعب الفعلية)
   final bool isDragged;
   final bool isSmall;
   final int itemsInRow;
@@ -15,14 +31,18 @@ class CanWidget extends ConsumerStatefulWidget {
 
   const CanWidget({
     super.key,
-    required this.can,
-    this.isSelected = false,
+    required this.theme,
+    this.can,
+    this.index = -1,
     this.isDragged = false,
     this.isSmall = false,
     this.itemsInRow = 6,
     this.isCorrect = false,
     this.showDuration = const Duration(seconds: 1),
-  });
+  }) : assert(
+          (isSmall && can != null) || (!isSmall && index >= 0),
+          'مرّر can لحالة isSmall، أو index لحالة !isSmall — وليس كليهما ولا أياً منهما.',
+        );
 
   @override
   ConsumerState<CanWidget> createState() => _CanWidgetState();
@@ -63,8 +83,18 @@ class _CanWidgetState extends ConsumerState<CanWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final selectedTheme = ref.watch(selectedThemeProvider);
-    final String assetPath = selectedTheme.getItemAssetPath(widget.can.color.index);
+    // القطعة المصغّرة (isSmall، تُستخدم في صف المرجع مثلاً) لا تُظهر
+    // حالة "مختارة" أصلاً، فلا داعي لأي اشتراك في الحالة لها إطلاقاً.
+    final bool isSelected = widget.isSmall
+        ? false
+        : ref.watch(
+            gameProvider.select((s) => s.selectedCanIndex == widget.index),
+          );
+    final Can can = widget.isSmall
+        ? widget.can!
+        : ref.watch(gameProvider.select((s) => s.playerRow[widget.index]));
+
+    final String assetPath = widget.theme.assetPathFor(can.piece);
 
     final double width = widget.isSmall
         ? 32.0
@@ -79,7 +109,7 @@ class _CanWidgetState extends ConsumerState<CanWidget> {
         height: height,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(50),
-          boxShadow: widget.isSelected
+          boxShadow: isSelected
               ? [
                   BoxShadow(
                     color: GameConfig.highlightColor.withValues(alpha: 1.0),

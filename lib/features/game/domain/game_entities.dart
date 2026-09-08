@@ -1,19 +1,66 @@
 enum Difficulty { easy, medium, hard }
 
-/// تعريف الألوان/القطع يعتمد على الفهارس الرقمية المباشرة (0 - 16)
-enum CanColor {
-  c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16,
+/// معرّف منطقي مجرّد لقطعة/لون داخل اللعبة، بلا أي دلالة بصرية.
+///
+/// عمداً هو مجرد غلاف رفيع حول `int` وليس enum بأسماء مثل `c0`..`c16`.
+/// السبب: العلاقة بين "هوية القطعة في منطق المطابقة" و"شكلها في الثيم
+/// الحالي" ليست علاقة واحد لواحد ثابتة — هي قرار عرض (presentation)
+/// يخص كل ثيم على حدة، ويجب أن يُعبَّر عنه صراحة (انظر
+/// `ItemThemeModel.assetPathFor` و`ThemeCoverage`)، لا أن يُفترض ضمنياً
+/// عبر تطابق ترقيم الـ enum مع ترقيم ملفات الصور.
+///
+/// بمعنى آخر: منطق المطابقة (matching logic) لا يجب أن "يعرف" أي شيء
+/// عن كيف تبدو القطعة، فقط أنها القطعة رقم كذا. هذا ما يوفره [PieceId].
+class PieceId {
+  final int value;
+  const PieceId(this.value);
+
+  @override
+  bool operator ==(Object other) => other is PieceId && other.value == value;
+
+  @override
+  int get hashCode => value.hashCode;
+
+  @override
+  String toString() => 'PieceId($value)';
 }
+
+/// أعلى قيمة [PieceId] معروفة للعبة بأكملها (0 حتى هذا الرقم شاملاً).
+/// أي ثيم جديد يجب أن يوفّر صورة لكل قيمة من 0 إلى هذا الرقم كحد أقصى؛
+/// راجع `ThemeCoverage` في `item_theme_model.dart` للتحقق الآلي من هذا.
+const int kMaxKnownPieceId = 11;
+
+/// ملاحظة: `final` لا `const` عمداً. تعبير الـ for-loop collection
+/// (`[for (...) PieceId(i)]`) غير مقبول كـ `const` من محلل Dart رغم أن
+/// `PieceId` نفسه const constructor — القيد هنا في المُقيِّم الثابت
+/// (constant evaluator) للـ for-loop، لا في الكلاس. بما أن هذه القائمة
+/// تُبنى مرة واحدة فقط عند تحميل التطبيق ولا تحتاج فعلياً لضمانات
+/// compile-time، فـ `final` كافٍ ولا يوجد أي أثر عملي على الأداء.
+final List<PieceId> kAllPieceIds = List.generate(
+  kMaxKnownPieceId + 1,
+  (i) => PieceId(i),
+);
 
 class Can {
   final String id;
-  final CanColor color;
+  final PieceId piece;
 
-  const Can({required this.id, required this.color});
+  const Can({required this.id, required this.piece});
 
-  Can copyWith({String? id, CanColor? color}) {
-    return Can(id: id ?? this.id, color: color ?? this.color);
+  Can copyWith({String? id, PieceId? piece}) {
+    return Can(id: id ?? this.id, piece: piece ?? this.piece);
   }
+
+  // مقارنة بالقيمة (value equality) وليس بالمرجع، حتى تعمل بشكل صحيح
+  // مع ref.watch(provider.select(...)) في Riverpod: بدون هذا، أي نسخة
+  // جديدة من Can (حتى بنفس id وpiece تماماً) تُعتبر "مختلفة"، فيُعاد
+  // بناء أي widget يعتمد عليها حتى لو لم يتغيّر شيء منطقياً.
+  @override
+  bool operator ==(Object other) =>
+      other is Can && other.id == id && other.piece == piece;
+
+  @override
+  int get hashCode => Object.hash(id, piece);
 }
 
 class GameLevel {
@@ -65,7 +112,7 @@ class GameState {
   int get correctMatches {
     int matches = 0;
     for (int i = 0; i < playerRow.length; i++) {
-      if (playerRow[i].color == currentLevel.secretSequence[i].color) {
+      if (playerRow[i].piece == currentLevel.secretSequence[i].piece) {
         matches++;
       }
     }

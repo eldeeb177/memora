@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:test_app/core/services/audio_service.dart';
-import 'package:test_app/core/services/google_ad.dart';
+import 'package:test_app/core/services/level_progression_service.dart';
 import 'package:test_app/core/services/persistence_service.dart';
 import 'package:test_app/core/utils/ad_ui_helpers.dart';
 import 'package:test_app/core/utils/time_format.dart';
@@ -30,15 +31,10 @@ class GameScreen extends ConsumerStatefulWidget {
 class _GameScreenState extends ConsumerState<GameScreen> {
   static const _secretRevealDuration = Duration(seconds: 3);
   static const _winDialogDelay = Duration(milliseconds: 50);
-  OverlayEntry? _lottieOverlay;
+
   bool _showSecretSequence = true;
   Timer? _hideTimer;
   bool _isWinDialogScheduledOrShowing = false;
-
-  void _cleanLottieOverlay() {
-    removeLottieOverlay(_lottieOverlay);
-    _lottieOverlay = null;
-  }
 
   @override
   void initState() {
@@ -52,7 +48,6 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
-    _cleanLottieOverlay();
     super.dispose();
   }
 
@@ -99,14 +94,12 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       return;
     }
 
-    ref.read(adServiceProvider).showRewardedAd(
-          onRewardEarned: () {
-            if (mounted) ref.read(persistenceServiceProvider).setUndoCount(10);
-          },
-          onAdNotReady: () {
-            if (mounted) showAdNotReadySnackBar(context);
-          },
-        );
+    claimRewardOrShowAd(
+      ref,
+      context,
+      isMounted: () => mounted,
+      onReward: () => ref.read(persistenceServiceProvider).setUndoCount(10),
+    );
   }
 
   void _useHint() {
@@ -120,31 +113,38 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       return;
     }
 
-    ref.read(adServiceProvider).showRewardedAd(
-          onRewardEarned: () {
-            if (mounted) {
-              ref.read(persistenceServiceProvider).setHintsCount(currentHints + 5);
-            }
-          },
-          onAdNotReady: () {
-            if (mounted) showAdNotReadySnackBar(context);
-          },
-        );
+    claimRewardOrShowAd(
+      ref,
+      context,
+      isMounted: () => mounted,
+      onReward: () =>
+          ref.read(persistenceServiceProvider).setHintsCount(currentHints + 5),
+    );
   }
 
-  void _cycleTheme(ItemThemeModel currentTheme) {
-    ref.read(adServiceProvider).showRewardedAd(
-          onRewardEarned: () {
-            if (!mounted) return;
-            final currentIndex =
-                availableThemes.indexWhere((t) => t.id == currentTheme.id);
-            final nextIndex = (currentIndex + 1) % availableThemes.length;
-            ref.read(selectedThemeProvider.notifier).setTheme(availableThemes[nextIndex]);
-          },
-          onAdNotReady: () {
-            if (mounted) showAdNotReadySnackBar(context);
-          },
-        );
+    /// زر "تبديل الثيم" أثناء اللعب: يطلب إعلاناً دائماً، ثم يختار ثيماً
+  /// عشوائياً من *كل* الثيمات ما عدا المعروض حالياً — بغض النظر عن
+  /// كونه مملوكاً بالفعل أو لا — ويفعّله فوراً.
+  ///
+  /// القاعدة الموحّدة (لو مفتوح: لا تجديد للمدة، لو مقفل: يُمنح مدة
+  /// جديدة كاملة) مطبَّقة مركزياً في
+  /// [SelectedThemeNotifier.activateAndSelect]، فهذه الدالة لا تحتاج
+  /// معرفة إن كان الثيم الناتج مملوكاً أصلاً أم لا — نفس السلوك تماماً
+  /// المستخدم من صفحة المتجر.
+  void _randomlySwitchTheme(ItemThemeModel currentTheme) {
+    claimRewardOrShowAd(
+      ref,
+      context,
+      isMounted: () => mounted,
+      onReward: () {
+        final candidates =
+            availableThemes.where((t) => t.id != currentTheme.id).toList();
+        if (candidates.isEmpty) return; // ثيم واحد فقط بكل اللعبة (حالة نادرة)
+
+        final nextTheme = candidates[Random().nextInt(candidates.length)];
+        ref.read(selectedThemeProvider.notifier).activateAndSelect(nextTheme);
+      },
+    );
   }
 
   void _onLevelChanged() {
@@ -165,49 +165,56 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   }
 
   void _showWinDialog(GameState state) {
-    ref.read(audioServiceProvider).playWin();
-    final stars = calculateStars(
-      slotCount: state.currentLevel.slotCount,
-      movesCount: state.movesCount,
-    );
+  ref.read(audioServiceProvider).playWin();
+  final stars = calculateStars(
+    slotCount: state.currentLevel.slotCount,
+    movesCount: state.movesCount,
+  );
 
-    ref.read(persistenceServiceProvider).saveStarsForLevel(
-          state.currentLevel.levelNumber,
-          stars,
-        );
+  ref.read(levelProgressionServiceProvider).onLevelCompleted(
+        completedLevelNumber: state.currentLevel.levelNumber,
+        stars: stars,
+        difficulty: state.difficulty,
+      );
 
-    // إلغاء الاستدعاء المباشر الذي كان موجووداً هنا لتجنب التكرار
-    _cleanLottieOverlay();
+  ConfettiHandle? confettiHandle;
+  var dialogClosed = false;
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        // الإبقاء على addPostFrameCallback وتكليفه بحفظ المرجع
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _lottieOverlay = showLottieOnTop(context, GameConfig.confetti);
-        });
-
-        return WinDialog(
-          moves: state.movesCount,
-          stars: stars,
-          elapsedSeconds:
-              state.difficulty == Difficulty.hard ? state.elapsedSeconds : null,
-          onHomeTap: () {
-            _cleanLottieOverlay(); // إزالة الانيميشن عند الضغط على الرئيسية
-            Navigator.pop(dialogContext);
-            Navigator.pop(context);
-          },
-          onNextLevelTap: () {
-            _cleanLottieOverlay(); // إزالة الانيميشن عند الانتقال للمستوى التالي
-            Navigator.pop(dialogContext);
-            ref.read(gameProvider.notifier).nextLevel();
-          },
-        );
-      },
-    );
-  }
-
+  showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final handle =
+            await showLottieOnTop(dialogContext, GameConfig.confetti);
+        if (dialogClosed) {
+          // الشاشة اتقفلت قبل ما الكونفيتي يخلص تجهيزه، امسحه على طول
+          handle.dispose();
+        } else {
+          confettiHandle = handle;
+        }
+      });
+      return WinDialog(
+        moves: state.movesCount,
+        stars: stars,
+        elapsedSeconds:
+            state.difficulty == Difficulty.hard ? state.elapsedSeconds : null,
+        onHomeTap: () {
+          Navigator.pop(dialogContext);
+          Navigator.pop(context);
+        },
+        onNextLevelTap: () {
+          Navigator.pop(dialogContext);
+          ref.read(gameProvider.notifier).nextLevel();
+        },
+      );
+    },
+  ).then((_) {
+    // بيتنفذ لما شاشة الفوز تتقفل بأي طريقة: Home، Next Level، أو زرار الرجوع
+    dialogClosed = true;
+    confettiHandle?.dispose();
+  });
+}
   @override
   Widget build(BuildContext context) {
     ref.listen<GameState>(gameProvider, (previous, next) {
@@ -253,8 +260,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                       onSettingsTap: _openSettings,
                       onUndoTap: _useUndo,
                       onHintTap: _useHint,
-                      onThemeTap: () => _cycleTheme(selectedTheme),
-                    ),
+                      onThemeTap: () => _randomlySwitchTheme(selectedTheme),                    ),
                   ),
                   Align(
                     alignment: Alignment.center,
@@ -262,6 +268,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                       playerRow: gameState.playerRow,
                       gameState: gameState,
                       gameNotifier: gameNotifier,
+                      theme: selectedTheme,
                     ),
                   ),
                   Positioned(
@@ -273,6 +280,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                       opacity: _showSecretSequence ? 1.0 : 0.0,
                       child: _ReferenceRow(
                         sequence: gameState.currentLevel.secretSequence,
+                        theme: selectedTheme,
                       ),
                     ),
                   ),
@@ -482,7 +490,7 @@ class _LevelLabel extends StatelessWidget {
                   : 'Level ${gameState.currentLevel.levelNumber}',
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: FontWeight.bold,
                 shadows: [Shadow(blurRadius: 4, color: Colors.black)],
               ),
@@ -510,11 +518,14 @@ class _CansGrid extends StatelessWidget {
   final List<Can> playerRow;
   final GameState gameState;
   final GameNotifier gameNotifier;
+  final ItemThemeModel theme;
 
   const _CansGrid({
     required this.playerRow,
     required this.gameState,
     required this.gameNotifier,
+    required this.theme,
+
   });
 
   @override
@@ -539,6 +550,7 @@ class _CansGrid extends StatelessWidget {
                       itemsInRow: rowItems.length,
                       gameState: gameState,
                       gameNotifier: gameNotifier,
+                      theme: theme,
                     ),
                   ),
               ],
@@ -557,6 +569,8 @@ class _DraggableCan extends StatelessWidget {
   final int itemsInRow;
   final GameState gameState;
   final GameNotifier gameNotifier;
+    final ItemThemeModel theme;
+
 
   const _DraggableCan({
     required this.can,
@@ -564,6 +578,8 @@ class _DraggableCan extends StatelessWidget {
     required this.itemsInRow,
     required this.gameState,
     required this.gameNotifier,
+    required this.theme,
+
   });
 
   @override
@@ -571,7 +587,7 @@ class _DraggableCan extends StatelessWidget {
     final canWidth = GameConfig.getResponsiveCanWidth(context, itemsInRow);
     final canHeight = GameConfig.getResponsiveCanHeight(canWidth);
     final isCorrect =
-        can.color == gameState.currentLevel.secretSequence[index].color;
+        can.piece == gameState.currentLevel.secretSequence[index].piece;
 
     return RepaintBoundary(
       child: GestureDetector(
@@ -587,7 +603,8 @@ class _DraggableCan extends StatelessWidget {
                 width: canWidth,
                 height: canHeight,
                 child: CanWidget(
-                  can: can,
+                  index: index,
+                  theme: theme,
                   isDragged: true,
                   itemsInRow: itemsInRow,
                   isCorrect: isCorrect,
@@ -597,14 +614,15 @@ class _DraggableCan extends StatelessWidget {
             childWhenDragging: Opacity(
               opacity: 0.2,
               child: CanWidget(
-                can: can,
+                index: index,
+                theme: theme,
                 itemsInRow: itemsInRow,
                 isCorrect: isCorrect,
               ),
             ),
-            child: CanWidget(
-              can: can,
-              isSelected: gameState.selectedCanIndex == index,
+              child: CanWidget(
+              theme: theme,
+              index: index,
               itemsInRow: itemsInRow,
               isCorrect: isCorrect,
             ),
@@ -618,8 +636,9 @@ class _DraggableCan extends StatelessWidget {
 /// صف مرجعي صغير يعرض التسلسل السري كتلميح مؤقت أعلى الشاشة.
 class _ReferenceRow extends StatelessWidget {
   final List<Can> sequence;
+  final ItemThemeModel theme;
 
-  const _ReferenceRow({required this.sequence});
+  const _ReferenceRow({required this.sequence, required this.theme});
 
   @override
   Widget build(BuildContext context) {
@@ -638,7 +657,7 @@ class _ReferenceRow extends StatelessWidget {
                   for (final can in row)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 2.0),
-                      child: CanWidget(can: can, isSmall: true),
+                      child: CanWidget(can: can,theme: theme, isSmall: true),
                     ),
                 ],
               ),

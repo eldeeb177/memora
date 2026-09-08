@@ -8,6 +8,7 @@ import 'package:test_app/features/game/domain/game_entities.dart';
 import 'package:test_app/features/game/presentation/game_notifier.dart';
 import 'package:test_app/features/game/presentation/game_screen.dart';
 import 'package:test_app/features/home/presentation/level_selection_screen.dart';
+import 'package:test_app/features/shop/presentation/theme_shop_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -21,13 +22,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     'Random', '4', '5', '6', '7', '8', '9', '10', '11', '12',
   ];
 
-  Difficulty _difficulty = Difficulty.easy;
+   late Difficulty _difficulty;
   late int _slotIndex;
 
   @override
   void initState() {
     super.initState();
-    _slotIndex = ref.read(persistenceServiceProvider).easySlotsIndex;
+    final persistence = ref.read(persistenceServiceProvider);
+    _difficulty = persistence.lastSelectedDifficulty;
+    _slotIndex = persistence.easySlotsIndex;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(audioServiceProvider).startMusic();
@@ -43,6 +46,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         Difficulty.hard => Difficulty.easy,
       };
     });
+    ref.read(persistenceServiceProvider).setLastSelectedDifficulty(_difficulty);
   }
 
   void _incrementSlots() {
@@ -71,6 +75,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const LevelSelectionScreen()),
+    );
+  }
+
+void _openThemeShop() {
+    ref.read(audioServiceProvider).playTap();
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ThemeShopScreen()),
     );
   }
 
@@ -156,6 +168,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         Image.asset(GameConfig.getIconAsset('empty_btn.png'), width: 140),
                         const Text(
                           'LEVELS',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                   const SizedBox(height: 12),
+                  // زر متجر الثيمات
+                  GestureDetector(
+                    onTap: _openThemeShop,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Image.asset(GameConfig.getIconAsset('empty_btn.png'), width: 140),
+                        const Text(
+                          'THEMES',
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 16,

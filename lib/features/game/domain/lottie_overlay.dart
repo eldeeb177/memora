@@ -1,29 +1,45 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:lottie/lottie.dart';
 
-/// يُنشئ OverlayEntry لعرض انيميشن Lottie ويُرجع المرجع لتنظيفه يدويًا عند الحاجة.
-OverlayEntry? showLottieOnTop(BuildContext context, String assetPath) {
+/// مقبض بيمثل عرض الكونفيتي الحالي، بيسمح بإلغاؤه فورًا
+/// قبل ما وقته الطبيعي يخلص.
+class ConfettiHandle {
+  ConfettiHandle._(this._entry, this._timer);
+
+  final OverlayEntry? _entry;
+  final Timer? _timer;
+
+  void dispose() {
+    _timer?.cancel();
+    if (_entry != null && _entry.mounted) {
+      _entry.remove();
+    }
+  }
+}
+
+Future<ConfettiHandle> showLottieOnTop(
+  BuildContext context,
+  String assetPath, {
+  Duration duration = const Duration(seconds: 2),
+}) async {
   final overlay = Navigator.of(context, rootNavigator: true).overlay;
-  if (overlay == null) return null;
+  if (overlay == null) {
+    return ConfettiHandle._(null, null);
+  }
 
-  OverlayEntry? entry;
+  // الطريقة الصحيحة لمسح النسخة القديمة والبدء من فريم صفر فعليًا
+  await AssetImage(assetPath).evict();
+
+  late OverlayEntry entry;
   entry = OverlayEntry(
-    builder: (context) => Positioned.fill(
+    builder: (_) => Positioned.fill(
       child: IgnorePointer(
         child: Material(
           color: Colors.transparent,
           child: Center(
-            child: Lottie.asset(
+            child: Image.asset(
               assetPath,
-              repeat: false,
-              onLoaded: (composition) {
-                Future.delayed(composition.duration, () {
-                  if (entry != null && entry!.mounted) {
-                    entry!.remove();
-                    entry = null;
-                  }
-                });
-              },
+              gaplessPlayback: true,
             ),
           ),
         ),
@@ -31,13 +47,11 @@ OverlayEntry? showLottieOnTop(BuildContext context, String assetPath) {
     ),
   );
 
-  overlay.insert(entry!);
-  return entry;
-}
+  overlay.insert(entry);
 
-/// دالة مساعدة لإزالة الـ OverlayEntry بشكل آمن ومنع تسريب الذاكرة
-void removeLottieOverlay(OverlayEntry? entry) {
-  if (entry != null && entry.mounted) {
-    entry.remove();
-  }
+  final timer = Timer(duration, () {
+    if (entry.mounted) entry.remove();
+  });
+
+  return ConfettiHandle._(entry, timer);
 }
